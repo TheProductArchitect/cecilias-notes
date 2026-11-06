@@ -13,6 +13,12 @@
 #   Scripts/run-tests.sh ui         # UI tests only
 #   Scripts/run-tests.sh mac        # Mac build + tests only
 #   Scripts/run-tests.sh release    # iOS Release build only (archivability)
+#   Scripts/run-tests.sh unit --force   # partial stage, but rerun settled tests too
+#
+# Pass ledger (Scripts/test-ledger.py): a test that passes 3 runs in a row
+# is "settled" and partial runs (quick/unit/ui/mac) skip it. A failure
+# resets it. `full` and `--force` ignore the ledger and run everything.
+# Inspect with `Scripts/test-ledger.py status`.
 #
 # Why each stage exists (all were real incidents):
 #   unit     — 181 logic tests incl. regression guards (undo LIFO, archive
@@ -48,6 +54,10 @@ CACHE="${HOME}/Library/Caches/CeciliasNotes-verify"
 mkdir -p "$CACHE"
 
 MODE="${1:-full}"
+FORCE=false
+[[ "${2:-}" == "--force" || "$MODE" == "full" || "$MODE" == "all" ]] && FORCE=true
+LEDGER="python3 Scripts/test-ledger.py"
+LOGDIR=".verify/logs"; mkdir -p "$LOGDIR"
 case "$MODE" in
     quick|unit) STAGES=(unit) ;;
     ui)         STAGES=(ui) ;;
@@ -119,11 +129,12 @@ START_ALL=$(date +%s)
 
 run_stage() {
     local name="$1"; shift
-    local log; log=$(mktemp -t cn-verify-"$name".XXXXXX)
+    local log; log="$LOGDIR/$name-$(date +%Y%m%d-%H%M%S).log"
     local start; start=$(date +%s)
     echo
     echo "${BOLD}▶ ${name}${NC} — $*"
     xcodebuild "$@" >"$log" 2>&1
+    [[ -n "${T:-}" ]] && $LEDGER record "$log" "$T"
     local dur=$(( $(date +%s) - start ))
 
     local passed failed verdict
@@ -141,30 +152,42 @@ run_stage() {
     local detail=""
     [[ "$passed" -gt 0 || "$failed" -gt 0 ]] && detail="${passed} passed, ${failed} failed, "
     RESULTS+=("$(printf '%-8s %b  (%s%ss)' "$name" "$verdict" "$detail" "$dur")")
-    [[ "$verdict" == *PASS* ]] && rm -f "$log"
 }
 
+skip_args() {   # $1 = test target
+    $FORCE && return
+    $LEDGER skip-args "$1"
+}
 for s in "${STAGES[@]}"; do
+    SKIP=()
+    case "$s" in
+        unit) T=CeciliasNotesTests ;; ui) T=CeciliasNotesUITests ;;
+        mac) T=CeciliasNotesMacTests ;; *) T="" ;;
+    esac
+    if [[ -n "$T" ]]; then
+        while IFS= read -r a; do [[ -n "$a" ]] && SKIP+=("$a"); done < <(skip_args "$T")
+        [[ ${#SKIP[@]} -gt 0 ]] && echo "${YELLOW}skipping ${#SKIP[@]} settled $T tests (--force to include)${NC}"
+    fi
     case "$s" in
         unit)
             run_stage unit \
                 -project "$PROJECT" -scheme CeciliasNotes -configuration Debug \
                 -destination "platform=iOS Simulator,id=$UDID" \
-                -only-testing:CeciliasNotesTests \
+                -only-testing:CeciliasNotesTests ${SKIP[@]+"${SKIP[@]}"} \
                 -derivedDataPath "$CACHE/ios" test
             ;;
         ui)
             run_stage ui \
                 -project "$PROJECT" -scheme CeciliasNotes -configuration Debug \
                 -destination "platform=iOS Simulator,id=$UDID" \
-                -only-testing:CeciliasNotesUITests \
+                -only-testing:CeciliasNotesUITests ${SKIP[@]+"${SKIP[@]}"} \
                 -derivedDataPath "$CACHE/ios" test
             ;;
         mac)
             run_stage mac \
                 -project "$PROJECT" -scheme CeciliasNotesMac -configuration Debug \
                 -destination "platform=macOS" \
-                -derivedDataPath "$CACHE/mac" "${MAC_SIGN_ARGS[@]}" test
+                -derivedDataPath "$CACHE/mac" ${MAC_SIGN_ARGS[@]+"${MAC_SIGN_ARGS[@]}"} ${SKIP[@]+"${SKIP[@]}"} test
             ;;
         release)
             run_stage release \

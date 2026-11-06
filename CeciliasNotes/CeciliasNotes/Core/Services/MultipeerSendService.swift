@@ -342,7 +342,9 @@ final class MultipeerSendService: NSObject, ObservableObject {
         return MultipeerPairingStore.sharedKey(forPeerName: peer.displayName)
     }
 
-    private func handleIncoming(_ data: Data, from peer: MCPeerID) {
+    /// Internal (not private) so MultipeerLoopbackTests can drive the
+    /// browser lane with real sender payloads, no radio needed.
+    func handleIncoming(_ data: Data, from peer: MCPeerID) {
         guard data.count > 4 + 32 else { return }
         let headerLen = Int(UInt32(bigEndian: data.prefix(4).withUnsafeBytes { $0.load(as: UInt32.self) }))
         guard data.count >= 4 + headerLen + 32 else { return }
@@ -372,17 +374,8 @@ final class MultipeerSendService: NSObject, ObservableObject {
             // de-dupe, HMAC — then hand off so the inbox write and
             // received-status UX stay in one place.
             guard let key = MultipeerPairingStore.sharedKey(forPeerName: peer.displayName),
-                  let timestamp = header.timestamp,
-                  let nonce = header.nonce
+                  let nonce = isFresh(timestamp: header.timestamp, nonce: header.nonce)
             else { return }
-            let age = Date().timeIntervalSince1970 - TimeInterval(timestamp)
-            guard abs(age) < MultipeerSyncService.replayWindow else { return }
-            let cutoff = Date().addingTimeInterval(-MultipeerSyncService.replayWindow)
-            recentNonces.removeAll { $0.seenAt < cutoff }
-            if recentNonces.count >= MultipeerSyncService.maxRecentNonces {
-                recentNonces.removeFirst(recentNonces.count - MultipeerSyncService.maxRecentNonces / 2)
-            }
-            guard !recentNonces.contains(where: { $0.nonce == nonce }) else { return }
             let signed = headerData + bodyData
             let computed = Data(HMAC<SHA256>.authenticationCode(for: signed, using: key))
             guard hmacBytes == computed else { return }
@@ -394,12 +387,15 @@ final class MultipeerSendService: NSObject, ObservableObject {
         }
 
         if header.type == "notebook-changed" {
-            guard let key = MultipeerPairingStore.sharedKey(forPeerName: peer.displayName) else { return }
+            guard let key = MultipeerPairingStore.sharedKey(forPeerName: peer.displayName),
+                  let nonce = isFresh(timestamp: header.timestamp, nonce: header.nonce)
+            else { return }
             let signed = headerData + bodyData
             let computed = Data(HMAC<SHA256>.authenticationCode(for: signed, using: key))
             guard hmacBytes == computed,
                   let notebookId = MultipeerNotebookHint.notebookId(from: bodyData)
             else { return }
+            recentNonces.append((nonce, Date()))
             NotificationCenter.default.post(
                 name: MultipeerNotebookHint.changedNotification,
                 object: nil,
@@ -412,12 +408,15 @@ final class MultipeerSendService: NSObject, ObservableObject {
             // Ephemeral drawing snapshot (protocol v2.4) — see the
             // matching branch in MultipeerSyncService. Verified, then
             // handed to the canvas via notification; never persisted.
-            guard let key = MultipeerPairingStore.sharedKey(forPeerName: peer.displayName) else { return }
+            guard let key = MultipeerPairingStore.sharedKey(forPeerName: peer.displayName),
+                  let nonce = isFresh(timestamp: header.timestamp, nonce: header.nonce)
+            else { return }
             let signed = headerData + bodyData
             let computed = Data(HMAC<SHA256>.authenticationCode(for: signed, using: key))
             guard hmacBytes == computed,
                   let parsed = MultipeerLiveInk.parseBody(bodyData)
             else { return }
+            recentNonces.append((nonce, Date()))
             NotificationCenter.default.post(
                 name: MultipeerLiveInk.receivedNotification,
                 object: nil,
@@ -465,6 +464,26 @@ final class MultipeerSendService: NSObject, ObservableObject {
         default:
             status = .error("Pairing failed (\(header.result ?? "unknown")).")
         }
+    }
+
+    /// Replay gauntlet shared by every verified payload type on this
+    /// lane — same window + nonce de-dupe as the advertiser lane
+    /// (`MultipeerSyncService.handlePayload`), which applies it to all
+    /// types. Previously only `"file"` was checked here, so a captured
+    /// `live-ink` / `notebook-changed` payload replayed indefinitely on
+    /// the browser lane. Returns the nonce to record AFTER the HMAC
+    /// verifies (never record unauthenticated nonces), or nil to drop.
+    private func isFresh(timestamp: Int64?, nonce: String?) -> String? {
+        guard let timestamp, let nonce else { return nil }
+        let age = Date().timeIntervalSince1970 - TimeInterval(timestamp)
+        guard abs(age) < MultipeerSyncService.replayWindow else { return nil }
+        let cutoff = Date().addingTimeInterval(-MultipeerSyncService.replayWindow)
+        recentNonces.removeAll { $0.seenAt < cutoff }
+        if recentNonces.count >= MultipeerSyncService.maxRecentNonces {
+            recentNonces.removeFirst(recentNonces.count - MultipeerSyncService.maxRecentNonces / 2)
+        }
+        guard !recentNonces.contains(where: { $0.nonce == nonce }) else { return nil }
+        return nonce
     }
 
     private func refreshConnectedPeerNames() {

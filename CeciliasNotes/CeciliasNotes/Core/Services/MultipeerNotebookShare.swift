@@ -109,7 +109,7 @@ enum MultipeerNotebookShare {
 
     /// `[4-byte BE header length][header JSON][32-byte HMAC][body]`,
     /// per `MULTIPEER_SYNC_PROTOCOL.md`. HMAC covers header || body.
-    private static func buildFilePayload(
+    static func buildFilePayload(
         filename: String,
         body: Data,
         key: SymmetricKey

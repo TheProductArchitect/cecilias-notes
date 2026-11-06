@@ -103,7 +103,8 @@ final class MultipeerSyncService: NSObject, ObservableObject {
 
     // MARK: Private state
 
-    private let localPeerId: MCPeerID = {
+    /// Internal for MultipeerLoopbackTests (pairing-key derivation).
+    let localPeerId: MCPeerID = {
         // Cross-platform device name. `MCPeerID` truncates internally
         // if the display name is >63 UTF-8 bytes, so we cap at 60 to
         // keep multi-byte hostnames safe.
@@ -336,7 +337,9 @@ final class MultipeerSyncService: NSObject, ObservableObject {
     ///
     /// HMAC is computed over `headerJSON || body` using the shared
     /// key derived during pairing.
-    private func handlePayload(_ data: Data, from peer: MCPeerID) {
+    /// Internal (not private) so MultipeerLoopbackTests can drive the
+    /// advertiser lane with real sender payloads, no radio needed.
+    func handlePayload(_ data: Data, from peer: MCPeerID) {
         guard data.count > 4 + 32 else {
             status = .error("Payload too small from \(peer.displayName)")
             return
