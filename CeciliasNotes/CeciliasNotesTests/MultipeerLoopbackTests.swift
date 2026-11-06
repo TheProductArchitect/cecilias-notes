@@ -295,6 +295,26 @@ final class MultipeerLoopbackTests: XCTestCase {
         XCTAssertEqual(count(), 0)
     }
 
+    // MARK: - Discovery: never pair with self
+
+    /// Browsers discover the advertiser in their own process, whose
+    /// household hash always matches — this auto-paired every device with
+    /// itself until discovery filtered on the per-launch instance id.
+    func test_browser_ignoresOwnAdvertiser() async {
+        let browser = MCNearbyServiceBrowser(peer: MCPeerID(displayName: "probe"),
+                                             serviceType: MultipeerSyncService.serviceType)
+        let selfPeer = MCPeerID(displayName: "Loopback-self-\(UUID().uuidString.prefix(6))")
+        let otherPeer = MCPeerID(displayName: "Loopback-other-\(UUID().uuidString.prefix(6))")
+        send.browser(browser, foundPeer: selfPeer, withDiscoveryInfo: [
+            "app": "ceciliasnotes", "platform": "ios", "iid": MultipeerSyncService.instanceId])
+        send.browser(browser, foundPeer: otherPeer, withDiscoveryInfo: [
+            "app": "ceciliasnotes", "platform": "ios", "iid": UUID().uuidString])
+        for _ in 0..<20 { await Task.yield() }
+        let names = send.discoveredDevices.map(\.peer.displayName)
+        XCTAssertFalse(names.contains(selfPeer.displayName), "own advertiser must be ignored")
+        XCTAssertTrue(names.contains(otherPeer.displayName), "other devices must still be discovered")
+    }
+
     func test_browser_unpairedPeer_isDropped() {
         let id = UUID()
         let count = counter(MultipeerNotebookHint.changedNotification, notebookId: id)

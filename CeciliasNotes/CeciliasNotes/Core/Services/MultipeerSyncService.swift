@@ -56,6 +56,17 @@ final class MultipeerSyncService: NSObject, ObservableObject {
     /// there's no transition window to maintain.
     static let serviceType = "cn-sync"
 
+    /// Random per-launch id advertised as `discoveryInfo["iid"]`. Every
+    /// device runs an advertiser AND a browser, and MultipeerConnectivity
+    /// browsers discover advertisers in their own process — whose
+    /// household hash always matches — so without this the browse lane
+    /// first-party-paired the device with ITSELF and fanned every hint /
+    /// live-ink frame back to itself (found by Scripts/comms-e2e.sh).
+    /// Not the display name: without the user-assigned-name entitlement
+    /// every iPad is just "iPad", so name matching would block two real
+    /// iPads from syncing.
+    nonisolated static let instanceId = UUID().uuidString
+
     /// How long a freshly-generated pairing code remains valid.
     static let pairingModeWindow: TimeInterval = 90
 
@@ -275,7 +286,8 @@ final class MultipeerSyncService: NSObject, ObservableObject {
         // routes through the manual flow.
         var discoveryInfo: [String: String] = [
             "app": "ceciliasnotes",
-            "v": "2"
+            "v": "2",
+            "iid": Self.instanceId
         ]
         if let hash = MultipeerPairingStore.householdTokenHash() {
             discoveryInfo["householdHash"] = hash

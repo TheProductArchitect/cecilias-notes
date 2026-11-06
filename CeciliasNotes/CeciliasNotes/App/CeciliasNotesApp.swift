@@ -273,6 +273,11 @@ struct CeciliasNotesApp: App {
                     // much faster than iCloud sync. No-op when the
                     // toggle is off.
                     _ = MultipeerSyncService.shared
+                    #if DEBUG
+                    // Real-radio comms test (Scripts/comms-e2e.sh); inert
+                    // without the -CNCommsKey launch args.
+                    CommsTestHarness.startIfRequested()
+                    #endif
 
                     // Multipeer browse lane: when this device has
                     // paired peers or is signed into iCloud (household

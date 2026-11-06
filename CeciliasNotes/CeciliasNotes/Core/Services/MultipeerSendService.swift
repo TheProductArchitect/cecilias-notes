@@ -541,6 +541,8 @@ extension MultipeerSendService: MCNearbyServiceBrowserDelegate {
         withDiscoveryInfo info: [String: String]?
     ) {
         guard info?["app"] == "ceciliasnotes" else { return }
+        // Our own advertiser — never list, pair with, or connect to self.
+        guard info?["iid"] != MultipeerSyncService.instanceId else { return }
         let platform = info?["platform"] ?? "unknown"
         let householdHash = info?["householdHash"]
         Task { @MainActor [weak self] in
