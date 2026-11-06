@@ -127,6 +127,7 @@ final class TrashService {
         case .notebook(let notebook):
             restoreNotebookChain(notebook)
         case .page(let page):
+            reinsertPageNumber(page)
             page.isDeleted = false
             page.deletedAt = nil
             page.updatedAt = Date()
@@ -142,6 +143,7 @@ final class TrashService {
             element.updatedAt = Date()
             if let page = pageById(element.pageId) {
                 if page.deletedAt != nil {
+                    reinsertPageNumber(page)
                     page.isDeleted = false
                     page.deletedAt = nil
                     page.updatedAt = Date()
@@ -201,6 +203,27 @@ final class TrashService {
         folder.isDeleted = false
         folder.deletedAt = nil
         folder.updatedAt = Date()
+    }
+
+    /// Make room for a page coming back from Trash. `deletePage` shifts
+    /// every later page down by one, but the trashed row keeps its old
+    /// number — so un-deleting it as-is left two pages sharing a number
+    /// (e.g. [1, 2, 2]), and every number-driven op after that
+    /// (insert-after, move, delete-renumber) misplaced pages. Put it back
+    /// at its old position (clamped to the end if the notebook has since
+    /// shrunk) and shift the live pages at or after that slot up by one.
+    private func reinsertPageNumber(_ page: Page) {
+        let notebookId = page.notebookId
+        let pageId = page.id
+        let live = (try? context.fetch(FetchDescriptor<Page>(
+            predicate: #Predicate { $0.notebookId == notebookId && $0.isDeleted == false && $0.id != pageId }
+        ))) ?? []
+        let target = min(max(page.pageNumber, 1), live.count + 1)
+        for p in live where p.pageNumber >= target {
+            p.pageNumber += 1
+            p.updatedAt = Date()
+        }
+        page.pageNumber = target
     }
 
     private func restoreNotebookChain(_ notebook: Notebook) {
