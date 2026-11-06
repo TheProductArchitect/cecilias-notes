@@ -12,6 +12,7 @@ import XCTest
 final class EditorToolsUITests: XCTestCase {
 
     override func setUpWithError() throws {
+        try skipOnPhone()
         continueAfterFailure = false
     }
 

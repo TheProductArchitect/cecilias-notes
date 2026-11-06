@@ -165,10 +165,13 @@ final class VoiceNoteFlowUITests: XCTestCase {
         // crash-prone territory.
         if sawRecordingUI {
             Thread.sleep(forTimeInterval: 2.0)
-            let stop = app.buttons["Stop recording"].firstMatch.exists
-                ? app.buttons["Stop recording"].firstMatch
-                : app.buttons["stop.fill"].firstMatch
-            if stop.exists { stop.tap() }
+            // Two "Stop recording" controls can be on screen (recording
+            // strip + floating pill); tap one the user can actually hit.
+            let stops = app.buttons.matching(NSPredicate(
+                format: "label == %@ OR identifier == %@", "Stop recording", "stop.fill"))
+                .allElementsBoundByIndex
+            print("[VoiceNoteDiag] stop controls: \(stops.map { "hittable=\($0.isHittable) frame=\($0.frame)" })")
+            if let stop = stops.first(where: { $0.isHittable }) { stop.tap() }
             let stopDeadline = Date().addingTimeInterval(8)
             while Date() < stopDeadline {
                 XCTAssertEqual(app.state, .runningForeground,
@@ -177,8 +180,18 @@ final class VoiceNoteFlowUITests: XCTestCase {
             }
         }
 
-        // Editor must still be functional either way.
-        XCTAssertTrue(micButton.exists,
+        // Editor must still be functional either way. Wait briefly: the
+        // stop path finalizes asynchronously before the mic returns.
+        let micBack = micButton.waitForExistence(timeout: 8)
+        if !micBack {
+            let labels = app.buttons.allElementsBoundByIndex.prefix(60).map { $0.label }
+            print("[VoiceNoteDiag] sawRecordingUI=\(sawRecordingUI) buttons=\(labels)")
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "after-voice-note"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        XCTAssertTrue(micBack,
                       "Editor mic button should still be present after the voice-note flow")
     }
 }

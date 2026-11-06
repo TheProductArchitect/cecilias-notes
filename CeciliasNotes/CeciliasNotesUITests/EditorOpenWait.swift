@@ -24,3 +24,14 @@ extension XCUIApplication {
         return false
     }
 }
+
+extension XCTestCase {
+    /// iPhone deliberately has no handwriting surface (canDraw == false):
+    /// no tool palette, no Apple Pencil settings. Drawing-flow tests skip
+    /// there, mirroring PhoneUITests' skip on iPad.
+    var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    func skipOnPhone(_ why: String = "Drawing flows are iPad-only (iPhone has no handwriting)") throws {
+        if isPhone { throw XCTSkip(why) }
+    }
+}

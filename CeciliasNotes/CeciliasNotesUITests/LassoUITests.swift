@@ -15,6 +15,7 @@ private extension CGRect {
 final class LassoUITests: XCTestCase {
 
     override func setUpWithError() throws {
+        try skipOnPhone()
         continueAfterFailure = false
     }
 

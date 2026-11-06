@@ -164,6 +164,11 @@ for s in "${STAGES[@]}"; do
         unit) T=CeciliasNotesTests ;; ui) T=CeciliasNotesUITests ;;
         mac) T=CeciliasNotesMacTests ;; *) T="" ;;
     esac
+    # Per-device pass ledger: CECILIASNOTES_DEVICE=iphone keys results as
+    # "Target@iphone", so iPhone runs settle independently of the iPad.
+    if [[ -n "$T" && "$s" != "mac" && -n "${CECILIASNOTES_DEVICE:-}" ]]; then
+        T="$T@${CECILIASNOTES_DEVICE}"
+    fi
     if [[ -n "$T" ]]; then
         while IFS= read -r a; do [[ -n "$a" ]] && SKIP+=("$a"); done < <(skip_args "$T")
         [[ ${#SKIP[@]} -gt 0 ]] && echo "${YELLOW}skipping ${#SKIP[@]} settled $T tests (--force to include)${NC}"

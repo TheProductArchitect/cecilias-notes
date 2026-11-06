@@ -8,6 +8,7 @@ import XCTest
 final class UndoRedoUITests: XCTestCase {
 
     override func setUpWithError() throws {
+        try skipOnPhone()
         continueAfterFailure = false
     }
 

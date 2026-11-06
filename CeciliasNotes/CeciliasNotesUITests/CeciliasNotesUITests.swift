@@ -134,6 +134,7 @@ final class CeciliasNotesUITests: XCTestCase {
 
     @MainActor
     func test_settings_fingerDrawingChoice_persistsAcrossDismiss() throws {
+        try skipOnPhone("Apple Pencil settings are iPad-only")
         let app = makeApp()
         app.launch()
         completeOnboarding(name: "Sam", in: app)

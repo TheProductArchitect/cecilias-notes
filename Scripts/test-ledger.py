@@ -13,7 +13,9 @@ A test that passes 3 times in a row is "settled": partial runs
                                            environment (not an app bug); --force runs it
   test-ledger.py release <TestId>          lift a quarantine
 
-Ledger: .verify/ledger.json (untracked). Test id = Target/Class/method.
+Ledger: .verify/ledger.json (untracked). Test id = Target/Class/method,
+where Target carries a device suffix for non-default devices
+("CeciliasNotesTests@iphone") so each device settles independently.
 """
 import fcntl, json, os, re, sys, time
 
@@ -48,7 +50,10 @@ def record(log, target=None):
         for line in f:
             m = LINE.search(line)
             if m:
-                results["/".join(m.group(1, 2, 3))] = m.group(4) == "passed"
+                # A given target wins over the log's module name so a
+                # per-device key ("CeciliasNotesTests@iphone") applies to
+                # serial-format lines too.
+                results["/".join((target or m.group(1), m.group(2), m.group(3)))] = m.group(4) == "passed"
                 continue
             m = CLONE.search(line)
             if m and target:
@@ -87,8 +92,11 @@ def main(argv):
     if cmd == "record":
         record(arg, argv[3] if len(argv) > 3 else None)
     elif cmd == "skip-args":
+        # Ledger keys may carry a device suffix ("Target@iphone"); xcodebuild
+        # wants the bare target name.
         for t in settled(arg):
-            print(f"-skip-testing:{t}")
+            tgt, rest = t.split("/", 1)
+            print(f"-skip-testing:{tgt.split('@')[0]}/{rest}")
     elif cmd == "status":
         d = load()
         rows = sorted((t, e) for t, e in d.items() if arg is None or t.startswith(arg + "/"))

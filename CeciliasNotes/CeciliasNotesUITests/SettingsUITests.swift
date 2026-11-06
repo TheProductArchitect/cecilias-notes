@@ -54,7 +54,7 @@ final class SettingsUITests: XCTestCase {
         gear.tap()
 
         // (rail row label, distinctive element in that section's detail)
-        let sections: [(row: String, anchorLabel: String)] = [
+        var sections: [(row: String, anchorLabel: String)] = [
             ("appearance",            "resume where you left off"),
             ("apple pencil",          "Drawing Haptics"),
             ("audio & transcription", "Save audio clips"),
@@ -63,6 +63,13 @@ final class SettingsUITests: XCTestCase {
             ("intelligence",          "quiz generation"),
             ("about",                 "privacy policy"),
         ]
+        // iPhone has no handwriting, so no Apple Pencil section — and it
+        // must not show one.
+        if isPhone {
+            sections.removeAll { $0.row == "apple pencil" }
+            XCTAssertFalse(app.buttons["apple pencil"].firstMatch.waitForExistence(timeout: 2),
+                           "iPhone must not offer Apple Pencil settings")
+        }
 
         for section in sections {
             let row = app.buttons[section.row].firstMatch
@@ -79,11 +86,21 @@ final class SettingsUITests: XCTestCase {
                 anchor.waitForExistence(timeout: 5),
                 "Section '\(section.row)' should render '\(section.anchorLabel)'"
             )
+            // iPhone Settings is a NavigationStack drill-down (iPad shows
+            // a rail + detail side by side): go back to the list before
+            // opening the next section.
+            if isPhone {
+                let back = app.navigationBars.buttons.element(boundBy: 0)
+                XCTAssertTrue(back.waitForExistence(timeout: 3), "detail should offer Back")
+                back.tap()
+            }
         }
 
         // Regression guards — controls that were removed because they
         // weren't connected to anything must stay gone.
-        app.buttons["apple pencil"].firstMatch.tap()
+        if !isPhone {
+            app.buttons["apple pencil"].firstMatch.tap()
+        }
         XCTAssertFalse(
             app.switches["Pencil Hover Preview"].exists,
             "The dead 'Pencil Hover Preview' toggle must not return (hover is deliberately suppressed on the canvas)"
@@ -94,6 +111,8 @@ final class SettingsUITests: XCTestCase {
             "The retired 'on-device' quiz engine row must not be offered"
         )
 
+        // iPhone: "done" lives on the list screen, not inside a section.
+        if isPhone { app.navigationBars.buttons.element(boundBy: 0).tap() }
         app.buttons["done"].tap()
     }
 }
