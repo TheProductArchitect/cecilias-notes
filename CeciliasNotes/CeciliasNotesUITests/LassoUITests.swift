@@ -54,8 +54,8 @@ final class LassoUITests: XCTestCase {
         XCTAssertTrue(newNotebookCTA.waitForExistence(timeout: 8))
         newNotebookCTA.tap()
 
-        let editorToolbar = app.toolbars["Toolbar"]
-        XCTAssertTrue(editorToolbar.waitForExistence(timeout: 10),
+        XCTAssertTrue(
+            app.waitForEditor(timeout: 10),
                       "Editor should open after creating a notebook")
 
         Thread.sleep(forTimeInterval: 1.0)

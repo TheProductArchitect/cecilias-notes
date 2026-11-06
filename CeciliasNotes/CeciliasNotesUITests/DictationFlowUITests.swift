@@ -62,8 +62,8 @@ final class DictationFlowUITests: XCTestCase {
         newNotebookCTA.tap()
 
         // Editor should open — wait for the toolbar.
-        let editorToolbar = app.toolbars["Toolbar"]
-        XCTAssertTrue(editorToolbar.waitForExistence(timeout: 10),
+        XCTAssertTrue(
+            app.waitForEditor(timeout: 10),
                       "Editor toolbar should appear after opening a new notebook")
 
         // Find the mic button (SF Symbol "mic", accessibility label "mic").
@@ -117,7 +117,7 @@ final class DictationFlowUITests: XCTestCase {
 
         // Editor should still be functional after the dictation attempt.
         XCTAssertTrue(
-            editorToolbar.exists,
+            app.waitForEditor(timeout: 3),
             "Editor toolbar should still be visible after dictation attempt"
         )
     }

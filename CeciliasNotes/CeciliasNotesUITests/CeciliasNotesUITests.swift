@@ -111,9 +111,8 @@ final class CeciliasNotesUITests: XCTestCase {
         // transient "Customise" pill: the "+ new notebook" flow
         // auto-opens the Customise *panel*, which suppresses the pill
         // (the pill only renders when no panel is open).
-        let editorToolbar = app.toolbars["Toolbar"]
         XCTAssertTrue(
-            editorToolbar.waitForExistence(timeout: 8),
+            app.waitForEditor(timeout: 8),
             "Editor should open with its tool Toolbar for a fresh notebook"
         )
 

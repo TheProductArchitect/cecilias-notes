@@ -75,7 +75,7 @@ final class PhoneUITests: XCTestCase {
             break
         }
         Thread.sleep(forTimeInterval: 1.0)
-        _ = app.toolbars["Toolbar"].waitForExistence(timeout: 3)
+        _ = app.waitForEditor(timeout: 3)
     }
 
     @MainActor
@@ -100,8 +100,8 @@ final class PhoneUITests: XCTestCase {
         newNotebook.tap()
 
         // Editor should open.
-        let editorToolbar = app.toolbars["Toolbar"]
-        XCTAssertTrue(editorToolbar.waitForExistence(timeout: 10),
+        XCTAssertTrue(
+            app.waitForEditor(timeout: 10),
                       "Phone editor should open with its toolbar")
         dismissCustomisePanelIfPresent(in: app)
 

@@ -53,7 +53,9 @@ final class VoiceNoteFlowUITests: XCTestCase {
         // `simctl privacy`, this monitor simply never fires.)
         addUIInterruptionMonitor(withDescription: "Microphone permission") { alert in
             for label in ["Allow", "OK"] {
-                let button = alert.buttons[label]
+                // firstMatch: the mic alert can expose two "Allow"
+                // matches (iOS 27), and a bare query then can't tap.
+                let button = alert.buttons[label].firstMatch
                 if button.exists { button.tap(); return true }
             }
             return false

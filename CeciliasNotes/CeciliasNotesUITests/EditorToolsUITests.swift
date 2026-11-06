@@ -207,11 +207,9 @@ final class EditorToolsUITests: XCTestCase {
         }
 
         step("wait for editor") {
-            // This match is the Customise sheet's keyboard toolbar, which
-            // is present because the title field opens focused.
-            let editorToolbar = app.toolbars["Toolbar"]
-            check(editorToolbar.waitForExistence(timeout: 10),
-                  "Editor should open after creating a notebook — no toolbars['Toolbar'] within 10s", in: app)
+            // Palette undo / mic — see XCUIApplication.waitForEditor.
+            check(app.waitForEditor(timeout: 10),
+                  "Editor should open after creating a notebook — no undo/mic within 10s", in: app)
         }
 
         step("dismiss Customise sheet") {

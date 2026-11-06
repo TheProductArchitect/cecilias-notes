@@ -9,6 +9,9 @@ A test that passes 3 times in a row is "settled": partial runs
   test-ledger.py skip-args <Target>        -skip-testing: args for settled tests
   test-ledger.py status [Target]           streak table
   test-ledger.py reset [TestId-substring]  forget streaks (all, or matching)
+  test-ledger.py quarantine <TestId> <why> skip a test that can't pass in this
+                                           environment (not an app bug); --force runs it
+  test-ledger.py release <TestId>          lift a quarantine
 
 Ledger: .verify/ledger.json (untracked). Test id = Target/Class/method.
 """
@@ -70,7 +73,8 @@ def record(log, target=None):
 
 def settled(target=None):
     return sorted(t for t, e in load().items()
-                  if e["streak"] >= SETTLED and (target is None or t.startswith(target + "/")))
+                  if (e["streak"] >= SETTLED or e.get("quarantine"))
+                  and (target is None or t.startswith(target + "/")))
 
 
 def main(argv):
@@ -85,7 +89,8 @@ def main(argv):
         d = load()
         rows = sorted((t, e) for t, e in d.items() if arg is None or t.startswith(arg + "/"))
         for t, e in rows:
-            mark = "settled" if e["streak"] >= SETTLED else f"{e['streak']}/{SETTLED}"
+            mark = ("QUARANT" if e.get("quarantine") else
+                    "settled" if e["streak"] >= SETTLED else f"{e['streak']}/{SETTLED}")
             print(f"{mark:>8}  {t}  (pass {e['passes']}, fail {e['fails']}, last {e.get('last','')})")
         print(f"{len([1 for _, e in rows if e['streak'] >= SETTLED])}/{len(rows)} settled")
     elif cmd == "reset":
@@ -93,6 +98,16 @@ def main(argv):
         d = {t: e for t, e in d.items() if arg and arg not in t}
         save(d)
         print("ledger reset" + (f" for *{arg}*" if arg else ""))
+    elif cmd == "quarantine":
+        d = load()
+        d.setdefault(arg, {"streak": 0, "passes": 0, "fails": 0})["quarantine"] = " ".join(argv[3:]) or "env"
+        save(d)
+        print(f"quarantined {arg}")
+    elif cmd == "release":
+        d = load()
+        d.get(arg, {}).pop("quarantine", None)
+        save(d)
+        print(f"released {arg}")
     else:
         sys.exit(__doc__)
 
