@@ -16,7 +16,11 @@ enum PageRange: Equatable {
         case .all:
             return Array(0..<totalPages)
         case .current(let idx):
-            return [idx]
+            // Same bounds rule as `.range`: the export sheet captures
+            // the editor's page index when it opens, and an index that
+            // is stale by Export time must yield no pages (-> noPages),
+            // not index past the end of `allPages` and trap.
+            return (0..<totalPages).contains(idx) ? [idx] : []
         case .range(let r):
             return r.map { $0 - 1 }.filter { $0 >= 0 && $0 < totalPages }
         }
