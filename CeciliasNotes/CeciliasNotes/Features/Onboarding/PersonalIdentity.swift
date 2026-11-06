@@ -212,6 +212,25 @@ func libraryGreeting(forName name: String) -> String {
 /// system alerts) when several call sites reconcile at once.
 @MainActor private var iconReconcileInFlight = false
 
+/// Icon key this session already confirmed (or successfully set).
+/// `UIApplication.alternateIconName` is a synchronous LaunchServices
+/// round-trip (`LSApplicationRecord.alternateIconName` →
+/// `dispatch_sync`) on the main thread; with lsd busy it blocked the
+/// main thread indefinitely (sampled in unit-test hosts, 2026-11-06).
+/// Library onAppear / theme change / launch all reconcile, so query
+/// once per desired key per session instead of on every appearance.
+@MainActor private var iconKeyConfirmedThisSession: String??
+
+/// Hosted by XCTest (unit-test host app, or a `-uiTesting` UI run).
+/// Icon swaps are cosmetic and their system alert + LaunchServices
+/// IPC have hung both kinds of test run.
+private var isRunningUnderTests: Bool {
+    let info = ProcessInfo.processInfo
+    return info.arguments.contains("-uiTesting")
+        || info.environment["XCTestConfigurationFilePath"] != nil
+        || info.environment["XCTestBundlePath"] != nil
+}
+
 /// Reconcile the app icon toward the user's name. Idempotent and
 /// self-healing: no-ops when the icon already matches, and a failed
 /// attempt leaves the mismatch for the next call to retry. Safe to
@@ -228,15 +247,19 @@ func reconcileAppIcon(preferredName: String? = nil) {
     // reconcile fired this alert mid-test. `updateAppIcon(for:)` is
     // already guarded; the guard has to live HERE too because
     // LibraryView / ThemeManager / app-launch call this directly.
-    guard !ProcessInfo.processInfo.arguments.contains("-uiTesting") else { return }
-    let app = UIApplication.shared
-    guard app.supportsAlternateIcons else { return }
-
+    guard !isRunningUnderTests else { return }
     let name = preferredName
         ?? UserDefaults.standard.string(forKey: PersonalIdentity.nameKey)
         ?? ""
     let desiredKey = BrandIcon.variantKey(forName: name)
-    guard app.alternateIconName != desiredKey else { return }
+    // Already matched this session — skip the LaunchServices query.
+    if case .some(let confirmed) = iconKeyConfirmedThisSession, confirmed == desiredKey { return }
+    let app = UIApplication.shared
+    guard app.supportsAlternateIcons else { return }
+    guard app.alternateIconName != desiredKey else {
+        iconKeyConfirmedThisSession = .some(desiredKey)
+        return
+    }
     guard !iconReconcileInFlight else {
         return
     }
@@ -256,7 +279,7 @@ func updateAppIcon(for name: String) {
     // The system "Change App Icon?" alert hangs XCTest's accessibility
     // snapshot for up to 60s. Skip the icon change entirely during UI
     // tests — it's cosmetic and unrelated to any test assertion.
-    guard !ProcessInfo.processInfo.arguments.contains("-uiTesting") else { return }
+    guard !isRunningUnderTests else { return }
     reconcileAppIcon(preferredName: name)
 }
 
@@ -283,6 +306,7 @@ private func setAlternateIconWithRetry(_ key: String?, attemptsLeft: Int) {
                     iconReconcileInFlight = false
                 }
             } else {
+                iconKeyConfirmedThisSession = .some(key)
                 iconReconcileInFlight = false
             }
         }
