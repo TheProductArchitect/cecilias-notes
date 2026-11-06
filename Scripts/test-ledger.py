@@ -15,7 +15,7 @@ A test that passes 3 times in a row is "settled": partial runs
 
 Ledger: .verify/ledger.json (untracked). Test id = Target/Class/method.
 """
-import json, os, re, sys, time
+import fcntl, json, os, re, sys, time
 
 SETTLED = 3
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -78,6 +78,10 @@ def settled(target=None):
 
 
 def main(argv):
+    # Serialise read-modify-write across concurrent gate runs.
+    os.makedirs(os.path.dirname(PATH), exist_ok=True)
+    lock = open(PATH + ".lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     cmd = argv[1] if len(argv) > 1 else "status"
     arg = argv[2] if len(argv) > 2 else None
     if cmd == "record":
