@@ -1748,8 +1748,11 @@ final class EditorViewModel: ObservableObject {
         // closure (where the shape draw and sticky drop fire from)
         // lands inside the active view-update transaction without
         // it, producing AttributeGraph cycle warnings.
+        // Discard the returned Page: a Task whose Success is a
+        // SwiftData @Model fails to compile (PersistentModels are
+        // not Sendable) under Xcode 27's stricter checking.
         Task { @MainActor [weak self] in
-            self?.addPage(afterPageId: pageId)
+            _ = self?.addPage(afterPageId: pageId)
         }
     }
 

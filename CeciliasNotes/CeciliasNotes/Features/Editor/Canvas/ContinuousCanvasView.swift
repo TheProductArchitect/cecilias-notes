@@ -2939,7 +2939,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
             // exact pattern that triggers AttributeGraph cycle warnings.
             let pageId = host.pageId
             Task { @MainActor [weak viewModel] in
-                viewModel?.addPage(afterPageId: pageId)
+                _ = viewModel?.addPage(afterPageId: pageId)  // Task<Void>: Page isn't Sendable
             }
         }
 

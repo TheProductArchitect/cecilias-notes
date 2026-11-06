@@ -103,6 +103,15 @@ if $NEED_SIM; then
     echo "${BOLD}Simulator:${NC} ${SIMNAME:-$UDID} ($UDID)"
 fi
 
+# ---- Mac signing ----
+# The Mac target needs a provisioning profile (iCloud entitlements).
+# On a machine without the team's "Apple/Mac Development" identity,
+# build + test unsigned instead of failing before compile.
+MAC_SIGN_ARGS=()
+if ! security find-identity -v -p codesigning 2>/dev/null | grep -qE "(Apple|Mac) Development"; then
+    MAC_SIGN_ARGS=(CODE_SIGNING_ALLOWED=NO)
+fi
+
 # ---- Stage runner ----
 declare -a RESULTS=()
 OVERALL=0
@@ -155,7 +164,7 @@ for s in "${STAGES[@]}"; do
             run_stage mac \
                 -project "$PROJECT" -scheme CeciliasNotesMac -configuration Debug \
                 -destination "platform=macOS" \
-                -derivedDataPath "$CACHE/mac" test
+                -derivedDataPath "$CACHE/mac" "${MAC_SIGN_ARGS[@]}" test
             ;;
         release)
             run_stage release \

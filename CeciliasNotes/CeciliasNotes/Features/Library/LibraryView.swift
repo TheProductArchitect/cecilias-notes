@@ -204,7 +204,7 @@ struct LibraryView: View {
             .task { handleQuickCaptureOnLaunch() }
     }
 
-    private var contentLayer: some View {
+    private var contentLayerBase: some View {
         VStack(spacing: 0) {
             actionStrip
             if let message = viewModel.error?.errorDescription {
@@ -452,6 +452,13 @@ struct LibraryView: View {
         )) { wrapper in
             ActivityView(url: wrapper.url)
         }
+    }
+
+    /// Routing + share-inbox handlers, split out of `contentLayerBase`.
+    /// One ~400-line modifier chain exceeded the type-checker budget
+    /// (Release build, Xcode 27); two halves type-check fine.
+    private var contentLayer: some View {
+        contentLayerBase
         .onChange(of: reExportNotebookId) { _, id in
             guard let id, let notebook = viewModel.notebook(id: id) else { return }
             DispatchQueue.main.async { reExportNotebookId = nil }
@@ -489,15 +496,7 @@ struct LibraryView: View {
                 for: PDFReferenceImporter.requestSwitchNotebookNotification
             )
         ) { note in
-            guard
-                let id = note.userInfo?["notebookId"] as? UUID
-            else { return }
-            Task { @MainActor in
-                viewModel.refresh()
-                if let notebook = viewModel.notebook(id: id) {
-                    editingNotebook = notebook
-                }
-            }
+            handleRequestSwitchNotebook(note)
         }
         // Share extension dropped a PDF in the app-group inbox.
         // Present the PDF page picker in library mode so the user
@@ -621,6 +620,20 @@ struct LibraryView: View {
     struct IdentifiableURL: Identifiable {
         let url: URL
         var id: String { url.path }
+    }
+
+    /// PDF import "new notebook" destination → swap the editor cover
+    /// to the new notebook. Lives outside `body` because inlining it in
+    /// the modifier chain exceeds the type-checker's time budget
+    /// (Release build, Xcode 27).
+    private func handleRequestSwitchNotebook(_ note: Notification) {
+        guard let id = note.userInfo?["notebookId"] as? UUID else { return }
+        Task { @MainActor in
+            viewModel.refresh()
+            if let notebook = viewModel.notebook(id: id) {
+                editingNotebook = notebook
+            }
+        }
     }
 
     private func drainPendingNotebookDeepLink() {
