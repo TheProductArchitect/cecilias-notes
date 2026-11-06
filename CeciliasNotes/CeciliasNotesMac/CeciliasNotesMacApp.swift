@@ -22,6 +22,11 @@ struct CeciliasNotesMacApp: App {
         // network.server entitlements and the `NSBonjourServices`
         // Info.plist declaration that live alongside this target.
         _ = MultipeerSyncService.shared
+        #if DEBUG
+        // Real-radio comms test (Scripts/comms-e2e.sh --mac); inert
+        // without the -CNComms* launch args.
+        CommsTestHarness.startIfRequested()
+        #endif
     }
 
     var body: some Scene {

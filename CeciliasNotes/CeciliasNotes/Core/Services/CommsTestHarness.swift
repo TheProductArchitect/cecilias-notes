@@ -12,6 +12,14 @@ import MultipeerConnectivity
 ///   -CNCommsRemote <name>        the other device's MCPeerID display name
 ///   -CNCommsTag <name>           this device's label in the event log
 ///   -CNCommsProbe YES            only log this device's peer name, then idle
+///   -CNCommsLog <path>           log file override (Mac: keep it out of
+///                                ~/Documents — the unsandboxed Debug Mac
+///                                app shares the user's real home folder)
+///
+/// When the run ends, the harness forgets the test peer key and restores
+/// the multipeer-enabled preference to what it was before. That matters
+/// on the Mac, where the Debug app shares the `app.ceciliasnotes`
+/// defaults domain and the login keychain with the user's real install.
 ///
 /// Each side seeds the key for the remote peer, enables multipeer (which
 /// starts both the advertiser and the browse/reconnect lane, exactly as a
@@ -26,6 +34,9 @@ enum CommsTestHarness {
     private static var round = 0
     private static let rounds = 30
     private static var lastSnapshot = ""
+    private static let enabledKey = "ceciliasnotes.multipeer.enabled"
+    private static var priorEnabled: Any?
+    private static var remotePeer: String?
 
     static func startIfRequested() {
         let d = UserDefaults.standard
@@ -48,6 +59,8 @@ enum CommsTestHarness {
         log("start", ["tag": tag, "remote": remote,
                       "local": MultipeerSyncService.shared.localPeerId.displayName])
 
+        priorEnabled = d.object(forKey: enabledKey)
+        remotePeer = remote
         MultipeerPairingStore.store(key: key, forPeerName: remote)
         MultipeerSyncService.shared.setEnabled(true)
         MultipeerSendService.shared.startBackgroundReconnect()
@@ -81,6 +94,7 @@ enum CommsTestHarness {
         }
         if round > rounds {
             timer?.invalidate()
+            restore()
             log("done", ["rounds": rounds])
             return
         }
@@ -121,6 +135,18 @@ enum CommsTestHarness {
         }
     }
 
+    /// Undo every persistent change the run made.
+    private static func restore() {
+        if let remotePeer { MultipeerPairingStore.forget(peerName: remotePeer) }
+        let wasOn = (priorEnabled as? Bool) ?? false
+        MultipeerSyncService.shared.setEnabled(wasOn)
+        if priorEnabled == nil {
+            UserDefaults.standard.removeObject(forKey: enabledKey)
+        } else {
+            UserDefaults.standard.set(priorEnabled, forKey: enabledKey)
+        }
+    }
+
     /// Stable per-device UUID so each side can recognise the other's payloads.
     private static func tagId(_ s: String) -> UUID {
         let h = Array(SHA256.hash(data: Data(s.utf8)))
@@ -129,7 +155,10 @@ enum CommsTestHarness {
     }
 
     private static var logURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        if let path = UserDefaults.standard.string(forKey: "CNCommsLog") {
+            return URL(fileURLWithPath: path)
+        }
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("comms-e2e.jsonl")
     }
 

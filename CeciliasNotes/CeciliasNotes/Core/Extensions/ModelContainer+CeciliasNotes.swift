@@ -153,6 +153,14 @@ extension ModelContainer {
             || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil {
             isUITesting = true
         }
+        #if DEBUG
+        // Hermetic test launch (-CNHermeticRoot <dir>): throwaway local
+        // store, no CloudKit (unsigned builds trap in CKContainer), and no
+        // dirty-launch streak bump in the user's real defaults domain.
+        if UserDefaults.standard.string(forKey: "CNHermeticRoot") != nil {
+            isUITesting = true
+        }
+        #endif
 
         // Escape hatch 1: user-set preference. A chronic stuck
         // CloudKit export loop is an iOS-side bug we can't recover

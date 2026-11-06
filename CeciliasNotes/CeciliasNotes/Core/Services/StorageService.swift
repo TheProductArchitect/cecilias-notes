@@ -42,7 +42,15 @@ final class StorageService: ObservableObject {
     // the move and flip the persisted flag.
 
     nonisolated static var ceciliasNotesDirectoryURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if DEBUG
+        // Hermetic test launch (Scripts/comms-e2e-mac.sh): the unsigned
+        // Debug Mac app shares the user's real home folder, so point the
+        // store + media at a throwaway directory instead.
+        if let root = UserDefaults.standard.string(forKey: "CNHermeticRoot") {
+            return URL(fileURLWithPath: root, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CeciliasNotes")
     }
 
