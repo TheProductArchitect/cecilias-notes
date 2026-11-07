@@ -664,19 +664,23 @@ final class SearchIndexService {
     /// bold it.
     private static func snippet(in haystack: String, around needle: String) -> String? {
         guard !haystack.isEmpty, !needle.isEmpty else { return nil }
-        let lower = haystack.lowercased()
-        guard let r = lower.range(of: needle) else { return nil }
+        // Match case-insensitively on `haystack` itself so every index
+        // belongs to the string it's used on. This used to search
+        // `haystack.lowercased()` and apply that range to `haystack`;
+        // lowercasing can change UTF-8 length ("İ" 2 bytes -> "i̇" 3), so
+        // the borrowed index could run past the end and trap in
+        // String.distance — searching a note with Turkish capitals
+        // before the match crashed the app.
+        guard let r = haystack.range(of: needle, options: .caseInsensitive) else { return nil }
         let window = 40
-        let startOffset = max(0,
-            haystack.distance(from: haystack.startIndex, to: r.lowerBound) - window)
-        let endOffset   = min(haystack.count,
-            haystack.distance(from: haystack.startIndex, to: r.upperBound) + window)
-        let start = haystack.index(haystack.startIndex, offsetBy: startOffset)
-        let end   = haystack.index(haystack.startIndex, offsetBy: endOffset)
+        let start = haystack.index(r.lowerBound, offsetBy: -window, limitedBy: haystack.startIndex)
+            ?? haystack.startIndex
+        let end = haystack.index(r.upperBound, offsetBy: window, limitedBy: haystack.endIndex)
+            ?? haystack.endIndex
         var snippet = String(haystack[start..<end])
             .replacingOccurrences(of: "\n", with: " ")
-        if startOffset > 0      { snippet = "… " + snippet }
-        if endOffset < haystack.count { snippet = snippet + " …" }
+        if start > haystack.startIndex { snippet = "… " + snippet }
+        if end < haystack.endIndex     { snippet = snippet + " …" }
         return snippet
     }
 

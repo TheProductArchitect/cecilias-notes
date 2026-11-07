@@ -118,4 +118,21 @@ final class SearchFlowTests: XCTestCase {
         search.rebuildSynchronousMetadata(for: nb)
         XCTAssertFalse(hits(w, in: nb).isEmpty)
     }
+
+    /// "İ" (Turkish capital dotted I) is 2 UTF-8 bytes but lowercases to
+    /// "i̇" (3 bytes). The snippet builder found the match in the
+    /// lowercased copy and then applied that index to the original
+    /// string; with enough such letters before the match the index ran
+    /// past the end of the original and trapped. Must return a snippet,
+    /// not crash.
+    func test_search_textWithLengthChangingLowercase_doesNotCrash() throws {
+        let w = word()
+        let (nb, page) = try notebook()
+        let text = String(repeating: "İ", count: 12) + " İstanbul notları " + w
+        try add(.text, on: page) { $0.textContent = TextContent(text: text, source: .typed, size: .body) }
+        search.rebuildSynchronousMetadata(for: nb)
+        let r = hits(w, in: nb)
+        XCTAssertFalse(r.isEmpty)
+        XCTAssertTrue(r.first?.context.contains(w) == true, "snippet should show the match: \(r.first?.context ?? "nil")")
+    }
 }
