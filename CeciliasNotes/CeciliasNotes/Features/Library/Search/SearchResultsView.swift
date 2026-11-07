@@ -188,19 +188,39 @@ private struct SearchResultRow: View {
     /// highlighted — useful when a transcript repeats the term.
     private func highlightedSnippet(text: String, query: String) -> AttributedString {
         var attributed = AttributedString(text)
-        let lower      = text.lowercased()
-        let needle     = query.lowercased()
-        guard !needle.isEmpty else { return attributed }
-
-        var searchStart = lower.startIndex
-        while let r = lower.range(of: needle, range: searchStart..<lower.endIndex) {
+        for r in SearchHighlight.ranges(of: query, in: text) {
             if let start = AttributedString.Index(r.lowerBound, within: attributed),
                let end   = AttributedString.Index(r.upperBound, within: attributed) {
                 attributed[start..<end].font = .ceciliasNotesFootnote.bold()
                 attributed[start..<end].foregroundColor = PlatformColor(ThemeManager.shared.current.accent)
             }
-            searchStart = r.upperBound
         }
         return attributed
+    }
+}
+
+/// Where to bold a search term inside a result snippet.
+enum SearchHighlight {
+    /// Every case-insensitive occurrence of `query` in `text`, as ranges
+    /// of `text` itself. Matching on `text.lowercased()` (as before) gave
+    /// ranges that don't line up with `text` when lowercasing changes
+    /// length (e.g. Turkish "İ"), so the wrong characters were bolded.
+    /// Same bug class as SearchIndexService.snippet.
+    ///
+    /// `@inline(never)`: inlined into the caller's loop, this while-loop
+    /// sends Xcode 27.2's SIL loop-invariant-code-motion pass into a
+    /// 15+ min spin under -O -wmo (same as
+    /// StorageService.searchableElementText).
+    @inline(never)
+    static func ranges(of query: String, in text: String) -> [Range<String.Index>] {
+        guard !query.isEmpty else { return [] }
+        var out: [Range<String.Index>] = []
+        var searchStart = text.startIndex
+        while let r = text.range(of: query, options: .caseInsensitive,
+                                 range: searchStart..<text.endIndex) {
+            out.append(r)
+            searchStart = r.upperBound
+        }
+        return out
     }
 }

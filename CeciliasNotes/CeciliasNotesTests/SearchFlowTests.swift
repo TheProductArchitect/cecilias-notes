@@ -135,4 +135,16 @@ final class SearchFlowTests: XCTestCase {
         XCTAssertFalse(r.isEmpty)
         XCTAssertTrue(r.first?.context.contains(w) == true, "snippet should show the match: \(r.first?.context ?? "nil")")
     }
+
+    /// The results list bolds exactly the matched characters, even after
+    /// letters whose lowercase has a different length.
+    func test_highlight_boldsExactlyTheMatch_afterTurkishCapitals() {
+        let text = "İİİİ notları Photosynthesis and photosynthesis"
+        let ranges = SearchHighlight.ranges(of: "photosynthesis", in: text)
+        XCTAssertEqual(ranges.map { String(text[$0]) }, ["Photosynthesis", "photosynthesis"])
+    }
+
+    func test_highlight_emptyQuery_highlightsNothing() {
+        XCTAssertTrue(SearchHighlight.ranges(of: "", in: "anything").isEmpty)
+    }
 }
