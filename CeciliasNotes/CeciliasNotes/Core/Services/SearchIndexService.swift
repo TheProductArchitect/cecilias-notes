@@ -257,10 +257,18 @@ final class SearchIndexService {
             // `deletedAt == nil` carries the real soft-delete state
             // (the stored `isDeleted` never reads true — NSManagedObject
             // name collision swallows the setter).
-            let textBlockText = (page.textBlocks ?? [])
+            let legacyBlocks: [String] = (page.textBlocks ?? [])
                 .filter { !$0.isDeleted && $0.deletedAt == nil }
                 .map(\.content)
-                .joined(separator: "\n")
+            // V6 text lives in `PageElement` rows (typed text, dictation,
+            // AI summaries, sticky notes). Only legacy V5 TextBlocks were
+            // indexed before, so anything typed or dictated on a V6 page
+            // was unfindable in search. The extraction lives in
+            // StorageService: done inline here it sent the Release
+            // whole-module optimizer into a 15-30 min spin.
+            var parts: [String] = legacyBlocks
+            parts.append(contentsOf: storage.searchableElementText(forPageId: page.id))
+            let textBlockText = parts.filter { !$0.isEmpty }.joined(separator: "\n")
             // Step 5: audio transcripts come from V6
             // `PageElement(.audio)` rows — short notes and lectures
             // were consolidated into the unified AudioContent type.

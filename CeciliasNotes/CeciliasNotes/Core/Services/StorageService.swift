@@ -1909,6 +1909,40 @@ extension StorageService {
         let all = (try? context.fetch(descriptor)) ?? []
         return all.filter { $0.kind == .audio }
     }
+
+    /// Searchable text of a page's live V6 elements: `.text` (typed,
+    /// dictated, AI summaries) and `.stickyNote`. Same fetch shape as
+    /// `fetchAudioElements`. Lives here rather than inline in
+    /// SearchIndexService.rebuildSynchronousMetadata, where it sent the
+    /// Release whole-module optimizer into a 15-30 minute spin.
+    ///
+    /// `@inline(never)`: when inlined into the indexer's per-page loop,
+    /// the nested loop made the SIL loop-invariant-code-motion pass
+    /// (optimizeTopLevelLoop / Instruction.sink) spin for 30+ minutes
+    /// under -O -whole-module-optimization (Xcode 27.2). Sampled
+    /// swift-frontend, 2026-11-07.
+    @inline(never)
+    func searchableElementText(forPageId pageId: UUID) -> [String] {
+        let descriptor = FetchDescriptor<PageElement>(
+            predicate: #Predicate<PageElement> {
+                $0.pageId == pageId && $0.deletedAt == nil
+            },
+            sortBy: [SortDescriptor(\.createdAt)]
+        )
+        let all = (try? context.fetch(descriptor)) ?? []
+        var out: [String] = []
+        for element in all {
+            switch element.kind {
+            case .text:
+                if let text = element.textContent?.text { out.append(text) }
+            case .stickyNote:
+                if let text = element.stickyNoteContent?.text { out.append(text) }
+            default:
+                break
+            }
+        }
+        return out
+    }
 }
 
 
