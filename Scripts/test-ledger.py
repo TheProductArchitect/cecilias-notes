@@ -24,8 +24,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATH = os.path.join(ROOT, ".verify", "ledger.json")
 # Serial XCTest:   Test Case '-[Target.Class method]' passed
 # Parallel clones: Test case 'Class.method()' passed on 'Clone 1 of …'
-LINE = re.compile(r"Test [Cc]ase '-\[(\w+)\.(\w+) (\w+)\]' (passed|failed)")
-CLONE = re.compile(r"Test [Cc]ase '(\w+)\.(\w+)\(\)' (passed|failed)")
+LINE = re.compile(r"Test [Cc]ase '-\[(\w+)\.(\w+) (\w+)\]' (passed|failed|skipped)")
+CLONE = re.compile(r"Test [Cc]ase '(\w+)\.(\w+)\(\)' (passed|failed|skipped)")
 
 
 def load():
@@ -53,15 +53,24 @@ def record(log, target=None):
                 # A given target wins over the log's module name so a
                 # per-device key ("CeciliasNotesTests@iphone") applies to
                 # serial-format lines too.
-                results["/".join((target or m.group(1), m.group(2), m.group(3)))] = m.group(4) == "passed"
+                results["/".join((target or m.group(1), m.group(2), m.group(3)))] = m.group(4)
                 continue
             m = CLONE.search(line)
             if m and target:
-                results[f"{target}/{m.group(1)}/{m.group(2)}"] = m.group(3) == "passed"
+                results[f"{target}/{m.group(1)}/{m.group(2)}"] = m.group(3)
     d, now = load(), time.strftime("%Y-%m-%d %H:%M")
     newly = []
-    for tid, ok in results.items():
+    for tid, verdict in results.items():
         e = d.setdefault(tid, {"streak": 0, "passes": 0, "fails": 0})
+        # XCTSkip = not applicable on this device (e.g. drawing on iPhone):
+        # mark n/a so it never shows as unsettled; it runs (and skips)
+        # cheaply each time anyway.
+        if verdict == "skipped":
+            e["na"] = True
+            e["last"] = now
+            continue
+        e.pop("na", None)
+        ok = verdict == "passed"
         if ok:
             e["streak"] += 1
             e["passes"] += 1
@@ -72,8 +81,10 @@ def record(log, target=None):
             e["fails"] += 1
         e["last"] = now
     save(d)
-    p = sum(results.values())
-    print(f"ledger: {p} passed, {len(results) - p} failed, {len(newly)} newly settled")
+    p = sum(v == "passed" for v in results.values())
+    f = sum(v == "failed" for v in results.values())
+    sk = sum(v == "skipped" for v in results.values())
+    print(f"ledger: {p} passed, {f} failed, {sk} n/a (skipped), {len(newly)} newly settled")
 
 
 def settled(target=None):
@@ -101,10 +112,11 @@ def main(argv):
         d = load()
         rows = sorted((t, e) for t, e in d.items() if arg is None or t.startswith(arg + "/"))
         for t, e in rows:
-            mark = ("QUARANT" if e.get("quarantine") else
+            mark = ("n/a" if e.get("na") else "QUARANT" if e.get("quarantine") else
                     "settled" if e["streak"] >= SETTLED else f"{e['streak']}/{SETTLED}")
             print(f"{mark:>8}  {t}  (pass {e['passes']}, fail {e['fails']}, last {e.get('last','')})")
-        print(f"{len([1 for _, e in rows if e['streak'] >= SETTLED])}/{len(rows)} settled")
+        na = len([1 for _, e in rows if e.get("na")])
+        print(f"{len([1 for _, e in rows if e['streak'] >= SETTLED])}/{len(rows) - na} settled ({na} n/a on this device)")
     elif cmd == "reset":
         d = load()
         d = {t: e for t, e in d.items() if arg and arg not in t}
