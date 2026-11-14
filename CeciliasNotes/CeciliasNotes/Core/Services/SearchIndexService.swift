@@ -203,7 +203,7 @@ final class SearchIndexService {
 
             // Queue OCR for any page whose strokes are newer than the
             // last OCR pass. Empty / never-OCR'd pages get queued too.
-            let pages = storage.fetchPages(in: notebook).filter { !$0.isDeleted }
+            let pages = storage.fetchPages(in: notebook).filter { $0.deletedAt == nil }
             for page in pages where shouldOCR(page: page, notebookId: notebook.id) {
                 scheduleOCR(notebookId: notebook.id, pageId: page.id)
             }
@@ -238,7 +238,7 @@ final class SearchIndexService {
     func rebuildSynchronousMetadata(for notebook: Notebook) {
         guard isLoaded else { return }
         let storage = StorageService.shared
-        let pages = storage.fetchPages(in: notebook).filter { !$0.isDeleted }
+        let pages = storage.fetchPages(in: notebook).filter { $0.deletedAt == nil }
         let subjectName = notebook.subjectId.flatMap { sid in
             storage.fetchSubjects().first(where: { $0.id == sid })?.name
         }
@@ -357,7 +357,7 @@ final class SearchIndexService {
         let storage = StorageService.shared
         // Re-fetch fresh — the page may have been deleted / its
         // notebook moved between scheduling and firing.
-        guard let page = storage.fetchPage(id: pageId), !page.isDeleted else { return }
+        guard let page = storage.fetchPage(id: pageId), page.deletedAt == nil else { return }
         let pageSize = page.pageSize.pointSize
 
         // Prefer the in-memory stroke cache — right after drawing it

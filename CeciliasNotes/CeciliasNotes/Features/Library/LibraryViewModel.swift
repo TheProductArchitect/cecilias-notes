@@ -665,7 +665,7 @@ final class LibraryViewModel: ObservableObject {
     func refreshNotebooksOnly() {
         let raw: [Notebook]
         if let smart = macSmartList {
-            let pool = storage.fetchAllNotebooks().filter { !$0.isDeleted }
+            let pool = storage.fetchAllNotebooks().filter { $0.deletedAt == nil }
             let filtered = Self.notebooksMatching(smart, in: pool, storage: storage)
             notebooks = dedupedById(sorted(applyTagFilter(filtered)))
             return

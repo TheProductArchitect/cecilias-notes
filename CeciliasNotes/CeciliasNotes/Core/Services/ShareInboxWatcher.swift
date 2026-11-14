@@ -36,6 +36,11 @@ final class ShareInboxWatcher {
     private static let inboxFolderName = "ShareInbox"
 
     private var didStart = false
+    /// Archives whose import is still running. Every foreground event
+    /// sweeps the inbox, and a large archive takes seconds to import —
+    /// a second sweep in that window imported the same file again and
+    /// left two copies of the notebook.
+    private var importingArchives: Set<String> = []
 
     func start() {
         guard !didStart else { return }
@@ -123,7 +128,10 @@ final class ShareInboxWatcher {
                 // `ceciliasnotes://library`, so tapping "Cecilia's
                 // Notes" in the share sheet dumped the notebook into
                 // the library without ever opening it.
+                let key = file.lastPathComponent
+                guard importingArchives.insert(key).inserted else { continue }
                 Task { @MainActor in
+                    defer { self.importingArchives.remove(key) }
                     if let data = try? Data(contentsOf: file),
                        let nb = await NotebookArchiveIO.importArchiveAsync(data: data) {
                         MultipeerNotebookHint.broadcastNotebookChanged(notebookId: nb.id)

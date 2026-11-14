@@ -777,7 +777,7 @@ struct CustomisePanel: View {
     private func annotationCounts() -> AnnotationCounts {
         var highlights = 0, underlines = 0, strikethroughs = 0, stickyNotes = 0
         let context = StorageService.shared.context
-        for page in (viewModel.notebook.pages ?? []) where !page.isDeleted {
+        for page in (viewModel.notebook.pages ?? []) where page.deletedAt == nil {
             let pid = page.id
             let descriptor = FetchDescriptor<PageElement>(
                 predicate: #Predicate<PageElement> {

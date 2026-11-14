@@ -34,7 +34,7 @@ enum PDFDerivedExport {
     ) -> UUID? {
         let context = context ?? StorageService.shared.context
         let pages = (notebook.pages ?? [])
-            .filter { !$0.isDeleted }
+            .filter { $0.deletedAt == nil }
             .sorted { $0.pageNumber < $1.pageNumber }
         guard let first = pages.first else { return nil }
         return fullBleedPDF(forPageId: first.id, context: context)?.pdfDocumentId

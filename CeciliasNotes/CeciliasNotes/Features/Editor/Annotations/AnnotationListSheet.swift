@@ -219,7 +219,7 @@ struct AnnotationListSheet: View {
         var out: [AnnotationListItem] = []
         let context = StorageService.shared.context
 
-        for page in viewModel.pages where !page.isDeleted {
+        for page in viewModel.pages where page.deletedAt == nil {
             let pageNumber = page.pageNumber
             let pid = page.id
             let descriptor = FetchDescriptor<PageElement>(

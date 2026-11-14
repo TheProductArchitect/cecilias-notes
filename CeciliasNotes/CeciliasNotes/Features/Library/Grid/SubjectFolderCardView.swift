@@ -22,7 +22,7 @@ struct SubjectFolderCardView: View {
     }
 
     private var notebooks: [Notebook] {
-        (subject.notebooks ?? []).filter { !$0.isDeleted }
+        (subject.notebooks ?? []).filter { $0.deletedAt == nil }
     }
 
     private var notebookCount: Int { notebooks.count }

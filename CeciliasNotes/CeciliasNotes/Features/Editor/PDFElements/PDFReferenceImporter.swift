@@ -146,7 +146,7 @@ enum PDFReferenceImporter {
         }
 
         let existingPages = (targetNotebook.pages ?? [])
-            .filter { !$0.isDeleted }
+            .filter { $0.deletedAt == nil }
             .map(\.pageNumber)
         var anchorPageNumber = existingPages.max() ?? 0
         for payload in payloads {
@@ -380,7 +380,7 @@ enum PDFReferenceImporter {
                     return 0
                 case .existingNotebook:
                     let existingPages = (targetNotebook.pages ?? [])
-                        .filter { !$0.isDeleted }
+                        .filter { $0.deletedAt == nil }
                         .map(\.pageNumber)
                     return existingPages.max() ?? 0
                 case .onCurrentPage:

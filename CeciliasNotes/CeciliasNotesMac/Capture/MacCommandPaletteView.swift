@@ -104,7 +104,7 @@ struct MacCommandPaletteView: View {
             })
         }
 
-        for notebook in StorageService.shared.fetchAllNotebooks().filter({ !$0.isDeleted }).prefix(60) {
+        for notebook in StorageService.shared.fetchAllNotebooks().filter({ $0.deletedAt == nil }).prefix(60) {
             let subjectName = libraryVM.subjects.first { $0.id == notebook.subjectId }?.name ?? "unfiled"
             rows.append(Row(
                 id: "nb-\(notebook.id.uuidString)",

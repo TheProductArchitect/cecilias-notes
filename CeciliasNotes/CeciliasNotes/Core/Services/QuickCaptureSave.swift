@@ -26,7 +26,12 @@ enum QuickCaptureSave {
         guard !trimmedTitle.isEmpty || !trimmedBody.isEmpty else { return nil }
 
         let subjectId = unfiledSubjectId(context: context)
-        let notebookTitle = trimmedTitle.isEmpty ? "Capture" : trimmedTitle
+        // Shared page titles are often longer than the 80-character
+        // notebook limit; an over-long title made every later save from
+        // the customise panel fail.
+        let notebookTitle = trimmedTitle.isEmpty
+            ? "Capture"
+            : String(trimmedTitle.prefix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
 
         let notebook = Notebook(
             title: notebookTitle,
@@ -35,6 +40,15 @@ enum QuickCaptureSave {
             pageSize: .a4
         )
         context.insert(notebook)
+        notebook.sortOrder = (storage.fetchNotebooks(subjectId: subjectId).map(\.sortOrder).max() ?? -1) + 1
+        // Both sides of the relationship, as `createNotebook` does —
+        // CloudKit syncs the reference, not the raw `subjectId`.
+        if let subjectId,
+           let subject = (try? context.fetch(
+               FetchDescriptor<Subject>(predicate: #Predicate { $0.id == subjectId })
+           ))?.first {
+            notebook.subject = subject
+        }
 
         let page = Page(
             notebookId: notebook.id,
@@ -42,8 +56,11 @@ enum QuickCaptureSave {
             pageSize: .a4,
             backgroundTemplate: .blank
         )
+        page.notebook = notebook
         context.insert(page)
         notebook.pages = [page]
+        // Was left at 0 — the library card read "0 pages".
+        notebook.totalPageCount = 1
 
         if !trimmedBody.isEmpty {
             _ = TextElementCommit.create(
@@ -63,6 +80,10 @@ enum QuickCaptureSave {
         }
 
         RecentNotebooksTracker.markOpened(notebook.id)
+        // Make the capture searchable and visible to the widget now,
+        // not at the next full index refresh.
+        storage.scheduleSpotlightReindex(for: notebook)
+        storage.scheduleWidgetSnapshot()
         return notebook.id
     }
 

@@ -169,7 +169,7 @@ final class StorageService: ObservableObject {
 
         var dirty = false
         for notebook in notebooks {
-            let live = (notebook.pages ?? []).filter { !$0.isDeleted }.count
+            let live = (notebook.pages ?? []).filter { $0.deletedAt == nil }.count
             if notebook.totalPageCount != live {
                 notebook.totalPageCount = live
                 dirty = true
@@ -578,22 +578,40 @@ extension StorageService {
     /// live notebooks are moved into the canonical Unfiled subject
     /// instead of being soft-deleted with the subject.
     func deleteSubject(_ subject: Subject, moveNotebooksToUnfiled: Bool = false) throws {
+        var cascadedIds: [UUID] = []
         if moveNotebooksToUnfiled {
             let unfiledId = try unfiledSubjectId()
-            for notebook in (subject.notebooks ?? []) where !notebook.isDeleted {
+            for notebook in (subject.notebooks ?? []) where notebook.deletedAt == nil {
                 try moveNotebook(notebook, to: unfiledId)
             }
         } else {
-            for notebook in (subject.notebooks ?? []) where !notebook.isDeleted {
+            for notebook in (subject.notebooks ?? []) where notebook.deletedAt == nil {
                 notebook.isDeleted = true
                 notebook.deletedAt = Date()
                 notebook.markModified()
+                cascadedIds.append(notebook.id)
             }
         }
         subject.isDeleted = true
         subject.deletedAt = Date()
         subject.updatedAt = Date()
         try context.save()
+        notebooksWereSoftDeleted(cascadedIds)
+    }
+
+    /// Everything `deleteNotebook` does after its save, for notebooks
+    /// that were soft-deleted as part of a subject / folder delete.
+    /// Those paths only flipped the flags, so the notebooks stayed in
+    /// search, Spotlight, the widget and the iCloud mirror until the
+    /// next full index refresh.
+    private func notebooksWereSoftDeleted(_ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            SearchIndexService.shared.removeNotebook(id: id)
+            CeciliasNotesExporter.shared.removeExport(for: id)
+            MultipeerNotebookHint.broadcastNotebookChanged(notebookId: id)
+        }
+        scheduleWidgetSnapshot()
     }
 
     /// Finds or creates the canonical "Unfiled" subject used by quick
@@ -629,7 +647,7 @@ extension StorageService {
     /// delete-subject confirmation alert so the user sees the blast
     /// radius before tapping Delete.
     func liveNotebookCount(in subject: Subject) -> Int {
-        (subject.notebooks ?? []).filter { !$0.isDeleted }.count
+        (subject.notebooks ?? []).filter { $0.deletedAt == nil }.count
     }
 
     func reorderSubjects(_ subjects: [Subject]) throws {
@@ -808,10 +826,12 @@ extension StorageService {
     /// 30-day reaper handle final purge.
     func deleteFolderAndContents(_ folder: Folder) throws {
         // Notebooks at every level under this folder.
+        var cascadedIds: [UUID] = []
         for nb in fetchNotebooksRecursive(inFolder: folder.id) {
             nb.isDeleted = true
             nb.deletedAt = Date()
-            nb.updatedAt = Date()
+            nb.markModified()
+            cascadedIds.append(nb.id)
         }
         // Subfolders at every depth.
         for sub in fetchSubfoldersRecursive(of: folder.id) {
@@ -823,6 +843,7 @@ extension StorageService {
         folder.deletedAt = Date()
         folder.updatedAt = Date()
         try context.save()
+        notebooksWereSoftDeleted(cascadedIds)
     }
 
     /// Direct child folders of `parentId` (one level only).
@@ -1193,8 +1214,12 @@ extension StorageService {
     }
 
     func duplicateNotebook(_ notebook: Notebook) async throws -> Notebook {
+        // `createNotebook` / `updateNotebook` cap titles at 80; a copy
+        // of a long-titled notebook must fit too or it can never be
+        // re-saved from the customise panel without a rename.
+        let suffix = " Copy"
         let copy = Notebook(
-            title: notebook.title + " Copy",
+            title: String(notebook.title.prefix(80 - suffix.count)) + suffix,
             subjectId: notebook.subjectId,
             coverColorHex: notebook.coverColorHex,
             coverTexture: notebook.coverTexture,
@@ -1203,6 +1228,13 @@ extension StorageService {
         )
         copy.tags = notebook.tags
         copy.isPinned = false
+        // Keep the copy beside its original. Without `folderId` a
+        // notebook duplicated inside a folder landed at the subject
+        // root — from inside the folder it looked like nothing happened.
+        copy.folderId = notebook.folderId
+        copy.sortOrder = (fetchNotebooks(subjectId: notebook.subjectId).map(\.sortOrder).max() ?? -1) + 1
+        // Cover tone lives in UserDefaults, not on the row.
+        CoverToneStore.setTone(notebook.coverTone, for: copy.id)
         NotebookOriginRecorder.stampCreation(on: copy)
         context.insert(copy)
 
@@ -1215,6 +1247,16 @@ extension StorageService {
         }
 
         let pages = fetchPages(in: notebook)
+        // Fresh ids for every recording up front, so a transcript span
+        // that continues on a later page re-links to the COPY's audio.
+        let sourceNotebookId = notebook.id
+        let allElements = (try? context.fetch(FetchDescriptor<PageElement>(
+            predicate: #Predicate<PageElement> { $0.notebookId == sourceNotebookId && $0.deletedAt == nil }
+        ))) ?? []
+        var audioIdMap: [UUID: UUID] = [:]
+        for element in allElements where element.kind == .audio {
+            if let audioId = element.audioContent?.id { audioIdMap[audioId] = UUID() }
+        }
         for page in pages {
             let newPage = Page(
                 notebookId: copy.id,
@@ -1243,7 +1285,7 @@ extension StorageService {
                 newPage.textBlocks = (newPage.textBlocks ?? []) + [newBlock]
             }
 
-            cloneV6PageElements(fromPageId: page.id, toPage: newPage, notebookId: copy.id)
+            cloneV6PageElements(fromPageId: page.id, toPage: newPage, notebookId: copy.id, audioIdMap: audioIdMap)
         }
 
         copy.totalPageCount = (copy.pages ?? []).count
@@ -1312,7 +1354,7 @@ extension StorageService {
         newPage.notebook = notebook
         context.insert(newPage)
         notebook.pages = (notebook.pages ?? []) + [newPage]
-        notebook.totalPageCount = (notebook.pages ?? []).filter { !$0.isDeleted }.count
+        notebook.totalPageCount = (notebook.pages ?? []).filter { $0.deletedAt == nil }.count
         notebook.markModified()
         try context.save()
         return newPage
@@ -1439,7 +1481,19 @@ extension StorageService {
         )
     }
 
-    func cloneV6PageElements(fromPageId sourcePageId: UUID, toPage destination: Page, notebookId: UUID) {
+    ///
+    /// `audioIdMap` (source `AudioContent.id` → clone id) lets the
+    /// caller pre-assign recording ids across pages. Recordings on
+    /// this page that aren't in it get a fresh id here. Dictated text
+    /// (`TextContent.anchorAudioId`) is re-pointed through the map so
+    /// a copy plays ITS OWN audio; before, the copy kept pointing at
+    /// the original's recording and went silent once that was deleted.
+    func cloneV6PageElements(
+        fromPageId sourcePageId: UUID,
+        toPage destination: Page,
+        notebookId: UUID,
+        audioIdMap: [UUID: UUID] = [:]
+    ) {
         let descriptor = FetchDescriptor<PageElement>(
             predicate: #Predicate<PageElement> {
                 $0.pageId == sourcePageId && $0.deletedAt == nil
@@ -1447,6 +1501,13 @@ extension StorageService {
             sortBy: [SortDescriptor(\.zIndex)]
         )
         guard let sourceElements = try? context.fetch(descriptor) else { return }
+
+        var audioIdMap = audioIdMap
+        for source in sourceElements where source.kind == .audio {
+            if let audioId = source.audioContent?.id, audioIdMap[audioId] == nil {
+                audioIdMap[audioId] = UUID()
+            }
+        }
 
         // PDF pages clone FIRST so highlights can re-link to the
         // fresh PDFPageContent ids (2026-07-17 audit: pdfPage and
@@ -1509,7 +1570,7 @@ extension StorageService {
                     text: sc.text,
                     source: sc.source,
                     size: sc.size,
-                    anchorAudioId: sc.anchorAudioId,
+                    anchorAudioId: sc.anchorAudioId.map { audioIdMap[$0] ?? $0 },
                     attributedTextData: sc.attributedTextData
                 )
                 content.element = element
@@ -1575,7 +1636,7 @@ extension StorageService {
                 }
             case .audio:
                 guard let sc = source.audioContent else { continue }
-                let newAudioId = UUID()
+                let newAudioId = audioIdMap[sc.id] ?? UUID()
                 let element = cloneScaffold(of: source, destination: destination, notebookId: notebookId)
                 let content = AudioContent(
                     id: newAudioId,
@@ -1642,7 +1703,7 @@ extension StorageService {
 
         // Update notebook count
         if let nb = notebookById(notebookId) {
-            nb.totalPageCount = (nb.pages ?? []).filter { !$0.isDeleted }.count
+            nb.totalPageCount = (nb.pages ?? []).filter { $0.deletedAt == nil }.count
             nb.markModified()
         }
         try context.save()
@@ -1708,7 +1769,7 @@ extension StorageService {
         // the copy. `duplicateNotebook` always had it.
         cloneV6PageElements(fromPageId: page.id, toPage: newPage, notebookId: notebook.id)
 
-        notebook.totalPageCount = (notebook.pages ?? []).filter { !$0.isDeleted }.count
+        notebook.totalPageCount = (notebook.pages ?? []).filter { $0.deletedAt == nil }.count
         notebook.markModified()
         try context.save()
         return newPage
@@ -2042,6 +2103,20 @@ extension StorageService {
             audioBytes += directorySize(at: dir.appendingPathComponent("audio"))
         }
 
+        // The per-notebook folders above are the pre-V6 layout — nothing
+        // writes there any more, so on their own these totals were
+        // always 0: the Audio / Images cards read "0 KB" and "Clear
+        // Audio Recordings" stayed disabled ("No recordings") however
+        // much was recorded. Recordings, lectures, images and PDFs live
+        // in the unified MediaAttachments tree.
+        let unified = await Task.detached(priority: .utility) {
+            MediaStorage.diagnostics()
+        }.value
+        audioBytes += unified.audioBytes + unified.lectureBytes
+        mediaBytes += unified.imageBytes
+            + directorySize(at: MediaStorage.pdfDirectory)
+            + directorySize(at: MediaStorage.pdfPreviewDirectory)
+
         return StorageInfo(
             totalBytes: dbBytes + mediaBytes + audioBytes,
             audioBytes: audioBytes,
@@ -2124,6 +2199,9 @@ extension StorageService {
             element.updatedAt = now
         }
         try context.save()
+        // Open editors cache their audio fetch; without this the strips
+        // stayed on screen until the page remounted.
+        NotificationCenter.default.post(name: .audioElementsChanged, object: nil)
     }
 
     func exportedPDFsSizeBytes() -> Int64 {

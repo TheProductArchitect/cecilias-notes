@@ -210,7 +210,13 @@ final class CeciliasNotesImporter {
         //     iPad edits made between the MCP's read and write.
         let sortedPages = file.pages.sorted { $0.index < $1.index }
         let existingIds: Set<UUID> = Set((notebook.pages ?? []).map(\.id))
-        let existingTail = (notebook.pages ?? []).map(\.pageNumber).max() ?? 0
+        // Live pages only: a trashed page keeps its old number, so
+        // counting it here numbered appended pages past a gap (live
+        // 1-3 + a trashed "5" put the new page at 6) and broke the
+        // 1...n numbering every page operation relies on.
+        let existingTail = (notebook.pages ?? [])
+            .filter { !$0.isDeleted && $0.deletedAt == nil }
+            .map(\.pageNumber).max() ?? 0
         let basePageNumber = strategy == .append ? existingTail : 0
         if strategy == .replace { notebook.pages = [] }
 
@@ -276,7 +282,8 @@ final class CeciliasNotesImporter {
                 page.textBlocks = (page.textBlocks ?? []) + [block]
             }
         }
-        notebook.totalPageCount = (notebook.pages ?? []).count
+        notebook.totalPageCount = (notebook.pages ?? [])
+            .filter { !$0.isDeleted && $0.deletedAt == nil }.count
 
         if strategy == .append, let prior = existing {
             let resolution: String
@@ -417,8 +424,11 @@ final class CeciliasNotesImporter {
         }
 
         let colors = CeciliasNotesColorPresets.subjectColors
-        let idx = abs(name.hashValue) % max(1, colors.count)
-        let color = colors[idx]
+        // `hashValue` is re-seeded every launch, so it never gave the
+        // "same colour on re-import" this promises (and `abs` traps on
+        // Int.min). Sum the scalars instead: stable across launches.
+        let stableHash = lower.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7FFF_FFFF }
+        let color = colors.isEmpty ? "#7F7F7F" : colors[stableHash % colors.count]
 
         let subject = Subject(name: name, colorHex: color, sortOrder: all.count)
         context.insert(subject)

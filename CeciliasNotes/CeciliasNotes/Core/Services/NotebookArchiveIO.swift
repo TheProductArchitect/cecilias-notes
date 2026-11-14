@@ -409,10 +409,11 @@ enum NotebookArchiveIO {
             guard let i = ae.image else { return }
             let newId = UUID()
             let bytes = media[i.contentId]
+            let fileFormat = safeFileExtension(i.fileFormat)
             let c = ImageContent(
                 id: newId,
-                filename: "\(newId.uuidString).\(i.fileFormat)",
-                fileFormat: i.fileFormat,
+                filename: "\(newId.uuidString).\(fileFormat)",
+                fileFormat: fileFormat,
                 originalPixelWidth: i.originalPixelWidth,
                 originalPixelHeight: i.originalPixelHeight,
                 imageData: bytes
@@ -421,7 +422,7 @@ enum NotebookArchiveIO {
             c.cropWidth = i.cropWidth; c.cropHeight = i.cropHeight
             element.imageContent = c
             if let bytes {
-                let dst = MediaStorage.url(for: .images, id: newId, fileExtension: i.fileFormat)
+                let dst = MediaStorage.url(for: .images, id: newId, fileExtension: fileFormat)
                 try? bytes.write(to: dst, options: .atomic)
             }
         case .audio:
@@ -495,13 +496,34 @@ enum NotebookArchiveIO {
         context.insert(element)
     }
 
+    /// The archive's `fileFormat` becomes part of an on-disk path
+    /// (`<uuid>.<fileFormat>`), and archives arrive from other people
+    /// (AirDrop, Files, nearby share). Unchecked, a value such as
+    /// `"x/../../../Library/…"` wrote the image bytes anywhere in the
+    /// app's container. Keep only a short alphanumeric extension.
+    nonisolated static func safeFileExtension(_ raw: String) -> String {
+        let cleaned = raw.lowercased().unicodeScalars.filter {
+            ("a"..."z").contains($0) || ("0"..."9").contains($0)
+        }
+        let ext = String(String.UnicodeScalarView(cleaned).prefix(8))
+        return ext.isEmpty ? "jpg" : ext
+    }
+
+    /// Titles are capped at 80 by `createNotebook`; an over-long title
+    /// (or the " (2)" suffix pushing it over) made the whole import
+    /// fail with no notebook created.
     private static func uniqueTitle(_ base: String, storage: StorageService) -> String {
         let existing = Set(storage.fetchAllNotebooks().map(\.title))
         let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidate = trimmed.isEmpty ? "Shared Notebook" : trimmed
+        let full = trimmed.isEmpty ? "Shared Notebook" : trimmed
+        let candidate = String(full.prefix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard existing.contains(candidate) else { return candidate }
         var n = 2
-        while existing.contains("\(candidate) (\(n))") { n += 1 }
-        return "\(candidate) (\(n))"
+        while true {
+            let suffix = " (\(n))"
+            let title = String(candidate.prefix(80 - suffix.count)) + suffix
+            if !existing.contains(title) { return title }
+            n += 1
+        }
     }
 }

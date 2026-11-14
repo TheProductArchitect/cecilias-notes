@@ -120,7 +120,7 @@ final class TrashService {
         case .subject(let subject):
             clearDeleted(on: subject)
         case .folder(let folder):
-            clearDeleted(on: folder)
+            restoreFolderChain(folder)
             if let parent = subjectById(folder.parentSubjectId), parent.deletedAt != nil {
                 clearDeleted(on: parent)
             }
@@ -135,7 +135,7 @@ final class TrashService {
                 if notebook.deletedAt != nil {
                     restoreNotebookChain(notebook)
                 }
-                notebook.totalPageCount = (notebook.pages ?? []).filter { !$0.isDeleted }.count
+                notebook.totalPageCount = (notebook.pages ?? []).filter { $0.deletedAt == nil }.count
                 notebook.markModified()
             }
         case .element(let element):
@@ -148,8 +148,15 @@ final class TrashService {
                     page.deletedAt = nil
                     page.updatedAt = Date()
                 }
-                if let notebook = notebookById(page.notebookId), notebook.deletedAt != nil {
-                    restoreNotebookChain(notebook)
+                if let notebook = notebookById(page.notebookId) {
+                    if notebook.deletedAt != nil {
+                        restoreNotebookChain(notebook)
+                    }
+                    // The page may have just come back with the element —
+                    // keep the denormalised count in step (the `.page`
+                    // case above always did; this path never did).
+                    notebook.totalPageCount = (notebook.pages ?? []).filter { $0.deletedAt == nil }.count
+                    notebook.markModified()
                 }
             }
         }
@@ -226,12 +233,41 @@ final class TrashService {
         page.pageNumber = target
     }
 
+    /// Un-delete `folder` and every deleted folder above it. "Delete
+    /// folder and all contents" trashes the whole tree, so restoring
+    /// only the innermost folder left it (and anything restored into
+    /// it) under a still-deleted parent — unreachable in the library.
+    /// A parent that no longer exists promotes the folder to the
+    /// subject root. `seen` guards against a corrupt parent cycle.
+    private func restoreFolderChain(_ folder: Folder) {
+        var current: Folder? = folder
+        var seen: Set<UUID> = []
+        while let f = current, seen.insert(f.id).inserted {
+            if f.deletedAt != nil || f.isDeleted { clearDeleted(on: f) }
+            guard let parentId = f.parentFolderId else { break }
+            guard let parent = folderById(parentId) else {
+                f.parentFolderId = nil
+                f.updatedAt = Date()
+                break
+            }
+            current = parent
+        }
+    }
+
     private func restoreNotebookChain(_ notebook: Notebook) {
         notebook.isDeleted = false
         notebook.deletedAt = nil
         notebook.markModified()
-        if let folderId = notebook.folderId, let folder = folderById(folderId), folder.deletedAt != nil {
-            clearDeleted(on: folder)
+        if let folderId = notebook.folderId {
+            if let folder = folderById(folderId) {
+                restoreFolderChain(folder)
+            } else {
+                // The folder was permanently deleted while the notebook
+                // sat in Trash. A dangling `folderId` matches no folder
+                // and is not nil, so the notebook showed up nowhere in
+                // its subject. Put it at the subject root.
+                notebook.folderId = nil
+            }
         }
         if let subjectId = notebook.subjectId, let subject = subjectById(subjectId), subject.deletedAt != nil {
             clearDeleted(on: subject)

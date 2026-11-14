@@ -10,6 +10,9 @@ enum PageRange: Equatable {
     case all
     case current(Int)
     case range(ClosedRange<Int>)   // 1-based page numbers
+    /// An explicit, possibly non-contiguous list of 1-based page
+    /// numbers ("1-3, 8"). Kept sorted and unique by `parse`.
+    case pages([Int])
 
     func resolve(totalPages: Int) -> [Int] {
         switch self {
@@ -23,7 +26,45 @@ enum PageRange: Equatable {
             return (0..<totalPages).contains(idx) ? [idx] : []
         case .range(let r):
             return r.map { $0 - 1 }.filter { $0 >= 0 && $0 < totalPages }
+        case .pages(let list):
+            return list.map { $0 - 1 }.filter { $0 >= 0 && $0 < totalPages }
         }
+    }
+
+    struct ParseError: Error, Equatable {
+        let message: String
+    }
+
+    /// Parses "1-5, 8, 12" into the pages the user actually asked for.
+    /// The old parser collapsed the list to its min…max span, so
+    /// "1-3, 8" silently exported pages 4-7 as well.
+    static func parse(_ input: String, total: Int) throws -> PageRange {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw ParseError(message: "Enter a page range.") }
+
+        var picked = Set<Int>()
+        for part in trimmed.components(separatedBy: ",") {
+            let p = part.trimmingCharacters(in: .whitespaces)
+            if p.isEmpty { continue }   // tolerate "1, 2," while typing
+            if p.contains("-") {
+                let bounds = p.components(separatedBy: "-")
+                guard bounds.count == 2,
+                      let lo = Int(bounds[0].trimmingCharacters(in: .whitespaces)),
+                      let hi = Int(bounds[1].trimmingCharacters(in: .whitespaces)),
+                      lo >= 1, hi <= total, lo <= hi
+                else { throw ParseError(message: "Invalid range \"\(p)\". Pages are 1–\(total).") }
+                picked.formUnion(lo...hi)
+            } else {
+                guard let n = Int(p), n >= 1, n <= total
+                else { throw ParseError(message: "Page \(p) is out of range (1–\(total)).") }
+                picked.insert(n)
+            }
+        }
+        let sorted = picked.sorted()
+        guard let lo = sorted.first, let hi = sorted.last else {
+            throw ParseError(message: "Enter a page range.")
+        }
+        return sorted.count == hi - lo + 1 ? .range(lo...hi) : .pages(sorted)
     }
 }
 
@@ -960,7 +1001,7 @@ final class ExportService {
 
     private func drawTextBlocks(_ page: Page, ctx: CGContext, bounds: CGRect) {
         let blocks = (page.textBlocks ?? [])
-            .filter { !$0.isDeleted }
+            .filter { $0.deletedAt == nil }
             .sorted { $0.zIndex < $1.zIndex }
 
         for block in blocks {

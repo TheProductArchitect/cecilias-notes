@@ -70,7 +70,7 @@ enum ShareImageImporter {
 
         // 2. Append a fresh page to the target.
         let existingPages = (targetNotebook.pages ?? [])
-            .filter { !$0.isDeleted }
+            .filter { $0.deletedAt == nil }
             .map(\.pageNumber)
         let anchor = existingPages.max() ?? 0
         guard let newPage = try? StorageService.shared.createPage(

@@ -1895,7 +1895,7 @@ final class EditorViewModel: ObservableObject {
 
     func refreshCurrentPageTextBlocks() {
         currentPageTextBlocks = (currentPage.textBlocks ?? [])
-            .filter { !$0.isDeleted }
+            .filter { $0.deletedAt == nil }
             .sorted { $0.zIndex < $1.zIndex }
     }
 
@@ -2388,7 +2388,7 @@ final class EditorViewModel: ObservableObject {
             // on existing notebooks where the user re-enters the panel.
             // Step 8: "empty" now means no V6 stroke singleton or an
             // empty one.
-            if let first = (notebook.pages ?? []).first(where: { $0.pageNumber == 1 && !$0.isDeleted }),
+            if let first = (notebook.pages ?? []).first(where: { $0.pageNumber == 1 && $0.deletedAt == nil }),
                (storage.strokeData(for: first)?.isEmpty ?? true) {
                 first.pageSize  = size
                 first.updatedAt = Date()

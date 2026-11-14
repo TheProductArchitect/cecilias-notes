@@ -426,43 +426,13 @@ struct ExportOptionsView: View {
 
     private func validateCustomRange(_ input: String) {
         do {
-            let r = try parsePageRange(input, total: pages.count)
-            options.pageRange = .range(r)
+            options.pageRange = try PageRange.parse(input, total: pages.count)
             rangeError = nil
-        } catch let e as RangeParseError {
+        } catch let e as PageRange.ParseError {
             rangeError = e.message
         } catch {
             rangeError = error.localizedDescription
         }
-    }
-
-    /// Parses "1-5, 8, 12" → ClosedRange using the union. Only contiguous union supported; for
-    /// non-contiguous we use the min…max span as a conservative approximation.
-    private func parsePageRange(_ input: String, total: Int) throws -> ClosedRange<Int> {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw RangeParseError("Enter a page range.") }
-
-        var pages: [Int] = []
-        for part in trimmed.components(separatedBy: ",") {
-            let p = part.trimmingCharacters(in: .whitespaces)
-            if p.contains("-") {
-                let bounds = p.components(separatedBy: "-")
-                guard bounds.count == 2,
-                      let lo = Int(bounds[0].trimmingCharacters(in: .whitespaces)),
-                      let hi = Int(bounds[1].trimmingCharacters(in: .whitespaces)),
-                      lo >= 1, hi <= total, lo <= hi
-                else { throw RangeParseError("Invalid range \"\(p)\". Pages are 1–\(total).") }
-                pages.append(contentsOf: lo...hi)
-            } else {
-                guard let n = Int(p), n >= 1, n <= total
-                else { throw RangeParseError("Page \(p) is out of range (1–\(total)).") }
-                pages.append(n)
-            }
-        }
-        guard let lo = pages.min(), let hi = pages.max() else {
-            throw RangeParseError("Enter a page range.")
-        }
-        return lo...hi
     }
 
     // MARK: - Estimated size
@@ -607,13 +577,6 @@ struct ExportOptionsView: View {
         }
         return top
     }
-}
-
-// MARK: - RangeParseError
-
-private struct RangeParseError: Error {
-    let message: String
-    init(_ message: String) { self.message = message }
 }
 
 // MARK: - ExportViewState

@@ -91,7 +91,7 @@ struct MacNotebookQuickLookView: View {
         isLoading = true
         defer { isLoading = false }
         let pages = storageService.fetchPages(in: notebook)
-            .filter { !$0.isDeleted }
+            .filter { $0.deletedAt == nil }
             .sorted { $0.pageNumber < $1.pageNumber }
         guard let first = pages.first else { return }
         previewImage = await MacExportService.renderPage(

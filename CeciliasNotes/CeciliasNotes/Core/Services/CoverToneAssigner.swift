@@ -27,7 +27,7 @@ enum CoverToneAssigner {
         forSeed seed: String,
         existingNotebooks: [Notebook]
     ) -> NotebookCoverTone {
-        let live = existingNotebooks.filter { $0.isDeleted == false }
+        let live = existingNotebooks.filter { !$0.isDeleted && $0.deletedAt == nil }
         let position = live.count
         let startIndex = stableIndex(for: seed)
         return rotation[(startIndex + position) % rotation.count]

@@ -45,7 +45,7 @@ struct NotebookEntityQuery: EntityQuery {
         if notebooks.count < 20 {
             let seen = Set(notebooks.map(\.id))
             let rest = storage.fetchAllNotebooks()
-                .filter { !seen.contains($0.id) && !$0.isDeleted }
+                .filter { !seen.contains($0.id) && $0.deletedAt == nil }
             notebooks.append(contentsOf: rest.prefix(20 - notebooks.count))
         }
         return notebooks.map { NotebookEntity(id: $0.id.uuidString, title: $0.title) }
@@ -55,7 +55,7 @@ struct NotebookEntityQuery: EntityQuery {
     private static func entities(for identifiers: [String]) -> [NotebookEntity] {
         let idSet = Set(identifiers)
         return StorageService.shared.fetchAllNotebooks()
-            .filter { idSet.contains($0.id.uuidString) && !$0.isDeleted }
+            .filter { idSet.contains($0.id.uuidString) && $0.deletedAt == nil }
             .map { NotebookEntity(id: $0.id.uuidString, title: $0.title) }
     }
 }
