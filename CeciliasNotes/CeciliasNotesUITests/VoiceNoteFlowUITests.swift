@@ -171,7 +171,31 @@ final class VoiceNoteFlowUITests: XCTestCase {
                 format: "label == %@ OR identifier == %@", "Stop recording", "stop.fill"))
                 .allElementsBoundByIndex
             print("[VoiceNoteDiag] stop controls: \(stops.map { "hittable=\($0.isHittable) frame=\($0.frame)" })")
-            if let stop = stops.first(where: { $0.isHittable }) { stop.tap() }
+            // On iPad the new notebook's settings panel can cover the
+            // strip while XCUITest still reports its Stop as hittable,
+            // so that tap lands on the panel. Try each control until
+            // the recording UI goes away.
+            let stopQuery = app.buttons.matching(NSPredicate(
+                format: "label == %@ OR identifier == %@", "Stop recording", "stop.fill"))
+            for stop in stops where stop.exists && stop.isHittable {
+                stop.tap()
+                let gone = Date().addingTimeInterval(4)
+                while stopQuery.count > 0 && Date() < gone {
+                    Thread.sleep(forTimeInterval: 0.5)
+                }
+                if stopQuery.count == 0 { break }
+            }
+            // Last resort: a plain screen tap at each remaining
+            // control's centre, the way a finger would.
+            if stopQuery.count > 0 {
+                for frame in stopQuery.allElementsBoundByIndex.map(\.frame).reversed() {
+                    print("[VoiceNoteDiag] coordinate tap at \(frame)")
+                    app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+                    Thread.sleep(forTimeInterval: 3)
+                    if stopQuery.count == 0 { break }
+                }
+            }
             let stopDeadline = Date().addingTimeInterval(8)
             while Date() < stopDeadline {
                 XCTAssertEqual(app.state, .runningForeground,

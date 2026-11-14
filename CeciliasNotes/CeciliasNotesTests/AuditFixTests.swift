@@ -293,4 +293,78 @@ final class AuditFixTests: XCTestCase {
     func test_exportRange_pagesList_isClampedToTheNotebook() {
         XCTAssertEqual(PageRange.pages([1, 3, 9]).resolve(totalPages: 3), [0, 2])
     }
+
+    // MARK: Trash expiry (30-day reaper)
+
+    private var longAgo: Date { Date().addingTimeInterval(-31 * 24 * 3600) }
+
+    private func allNotebooks() throws -> [Notebook] {
+        try storage.context.fetch(FetchDescriptor<Notebook>())
+    }
+
+    func test_trashExpiry_touchesOnlyExpiredTrash() throws {
+        let subject = try makeSubject()
+        let live = try makeNotebook("Live", in: subject)
+        let fresh = try makeNotebook("Fresh trash", in: subject)
+        let stale = try makeNotebook("Stale trash", in: subject)
+        let livePage = try XCTUnwrap(storage.fetchPages(in: live).first)
+        try storage.deleteNotebook(fresh)
+        try storage.deleteNotebook(stale)
+        stale.deletedAt = longAgo
+        try storage.context.save()
+
+        try storage.purgeExpiredDeletedRecords()
+
+        let titles = Set(try allNotebooks().map(\.title))
+        XCTAssertEqual(titles, ["Live", "Fresh trash"])
+        XCTAssertNil(live.deletedAt)
+        XCTAssertNotNil(storage.fetchPage(id: livePage.id), "live pages must survive")
+        XCTAssertEqual(storage.fetchSubjects().map(\.id), [subject.id])
+    }
+
+    func test_trashExpiry_keepsExpiredSubjectThatStillHoldsALiveNotebook() throws {
+        let subject = try makeSubject()
+        let nb = try makeNotebook("Survivor", in: subject)
+        try storage.deleteSubject(subject)
+        subject.deletedAt = longAgo
+        // Notebook came back (restore / sync) while the subject row stayed trashed.
+        nb.isDeleted = false
+        nb.deletedAt = nil
+        try storage.context.save()
+
+        try storage.purgeExpiredDeletedRecords()
+
+        XCTAssertTrue(try allNotebooks().contains { $0.title == "Survivor" })
+    }
+
+    func test_trashExpiry_movesLiveNotebookOutOfExpiredFolder() throws {
+        let subject = try makeSubject()
+        let folder = try storage.createFolder(name: "Old", in: subject)
+        let nb = try makeNotebook("Inside", in: subject, folder: folder)
+        try storage.deleteFolderAndContents(folder)
+        folder.deletedAt = longAgo
+        nb.isDeleted = false
+        nb.deletedAt = nil
+        nb.folderId = folder.id
+        try storage.context.save()
+
+        try storage.purgeExpiredDeletedRecords()
+
+        let survivor = try XCTUnwrap(try allNotebooks().first { $0.title == "Inside" })
+        XCTAssertNil(survivor.folderId, "must not point at a folder that no longer exists")
+        XCTAssertTrue(try storage.context.fetch(FetchDescriptor<Folder>()).isEmpty)
+    }
+
+    func test_trashedNotebookEditedAfterwards_staysInTrash() throws {
+        let subject = try makeSubject()
+        let nb = try makeNotebook("Edited later", in: subject)
+        try storage.deleteNotebook(nb)
+        // Sync or a re-import can touch a trashed row; it must not
+        // drop out of the Trash list when that happens.
+        nb.title = "Edited later 2"
+        try storage.context.save()
+
+        XCTAssertTrue(trash.fetchAll().contains { $0.id == nb.id })
+        XCTAssertFalse(storage.fetchAllNotebooks().contains { $0.id == nb.id })
+    }
 }

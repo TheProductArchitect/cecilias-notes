@@ -1,6 +1,7 @@
 import Accelerate
 @preconcurrency import AVFoundation
 import Foundation
+import os
 
 // MARK: - AudioRecorderError
 
@@ -83,6 +84,7 @@ final class AudioRecorder {
         dlog("[Audio] 1. start() called, outputURL=\(outputURL.lastPathComponent)")
         dlog("[AudioLife] start() entry on actor AudioRecorder, recorder=\(ObjectIdentifier(self))")
         #endif
+        Self.sessionGeneration.withLock { $0 += 1 }
 #if os(iOS)
         try await Task.detached(priority: .userInitiated) {
             let session = AVAudioSession.sharedInstance()
@@ -238,31 +240,75 @@ final class AudioRecorder {
         dlog("[AudioLife] tap removed, engine stopping (engine instance \(ObjectIdentifier(eng)) isRunning=\(eng.isRunning))")
         #endif
 
-        await Task.detached(priority: .userInitiated) { [eng] in
-            eng.inputNode.removeTap(onBus: 0)
-            eng.stop()
-        }.value
+        // Leave the recording state first, then tear the engine down
+        // with a bound. `removeTap` / `engine.stop()` /
+        // `setActive(false)` are Core Audio IPC calls that can stall
+        // indefinitely when the audio server is wedged; awaiting them
+        // unbounded left the UI stuck on "recording" with no way out.
         engine    = nil
         audioFile = nil   // closing the AVAudioFile flushes and finalises it
-
         levelContinuation?.finish()
         levelContinuation = nil
-
-        let duration = Date().timeIntervalSince(start)
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
-
         startTime  = nil
         outputURL  = nil
+        let duration = Date().timeIntervalSince(start)
 
+        let generation = Self.sessionGeneration.withLock { $0 }
+        nonisolated(unsafe) let teardownEngine = eng
+        let finished = await Self.runBounded(seconds: Self.teardownTimeout) {
+            teardownEngine.inputNode.removeTap(onBus: 0)
+            teardownEngine.stop()
 #if os(iOS)
-        await Task.detached(priority: .userInitiated) {
-            do {
-                try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            } catch {
-            }
-        }.value
+            // Skip if a newer recording has already activated the
+            // session — a late teardown must not deactivate it.
+            guard Self.sessionGeneration.withLock({ $0 }) == generation else { return }
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
 #endif
+        }
+        #if DEBUG
+        if !finished {
+            dlog("[AudioLife] stop() teardown exceeded \(Self.teardownTimeout)s — continuing in background")
+        }
+        #endif
+
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
         return (duration: duration, fileSizeBytes: fileSize)
+    }
+
+    // MARK: - Bounded teardown
+
+    nonisolated private static let teardownTimeout: Double = 2
+    /// Bumped on every `start()`; lets a late teardown see that a
+    /// newer recording owns the audio session.
+    nonisolated private static let sessionGeneration = OSAllocatedUnfairLock(initialState: 0)
+
+    /// Runs blocking `work` on a Dispatch thread (not the Swift
+    /// cooperative pool, which a stalled call would starve) and
+    /// returns `true` if it finished within `seconds`. On timeout the
+    /// work keeps running in the background.
+    @inline(never)
+    nonisolated private static func runBounded(
+        seconds: Double,
+        _ work: @escaping @Sendable () -> Void
+    ) async -> Bool {
+        await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            let finish: @Sendable (Bool) -> Void = { value in
+                let first = resumed.withLock { done -> Bool in
+                    if done { return false }
+                    done = true
+                    return true
+                }
+                if first { cont.resume(returning: value) }
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                work()
+                finish(true)
+            }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds) {
+                finish(false)
+            }
+        }
     }
 
     // MARK: - RMS via vDSP

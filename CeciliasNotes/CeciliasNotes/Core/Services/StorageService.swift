@@ -2238,10 +2238,16 @@ extension StorageService {
         // (2026-07-17 audit: reaper-expiring a subject leaked the
         // whole notebook's assets).
         let deletedSubjects = (try? context.fetch(
-            FetchDescriptor<Subject>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Subject>(predicate: #Predicate { $0.deletedAt != nil })
         )) ?? []
         for s in deletedSubjects where (s.deletedAt ?? .distantFuture) < cutoff {
-            for nb in s.notebooks ?? [] {
+            // Only what is in Trash: the row delete cascades to every
+            // notebook under the subject, so a subject that still
+            // holds a live notebook (restored or synced in after the
+            // subject was trashed) is left for a later pass.
+            let notebooks = s.notebooks ?? []
+            guard notebooks.allSatisfy({ $0.deletedAt != nil }) else { continue }
+            for nb in notebooks {
                 purgeNotebookFiles(nb)
             }
             context.delete(s)
@@ -2251,15 +2257,37 @@ extension StorageService {
         // Folders own no files and no relationship-cascading
         // children (notebooks reference folderId by UUID).
         let deletedFolders = (try? context.fetch(
-            FetchDescriptor<Folder>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Folder>(predicate: #Predicate { $0.deletedAt != nil })
         )) ?? []
-        for f in deletedFolders where (f.deletedAt ?? .distantFuture) < cutoff {
+        let expiredFolderIds = Set(
+            deletedFolders
+                .filter { ($0.deletedAt ?? .distantFuture) < cutoff }
+                .map(\.id)
+        )
+        if !expiredFolderIds.isEmpty {
+            // A live notebook or folder still pointing at a folder
+            // that is about to disappear would be unreachable in the
+            // library — move it to the top level first.
+            let liveNotebooks = (try? context.fetch(
+                FetchDescriptor<Notebook>(predicate: #Predicate { $0.deletedAt == nil })
+            )) ?? []
+            for nb in liveNotebooks {
+                if let fid = nb.folderId, expiredFolderIds.contains(fid) { nb.folderId = nil }
+            }
+            let liveFolders = (try? context.fetch(
+                FetchDescriptor<Folder>(predicate: #Predicate { $0.deletedAt == nil })
+            )) ?? []
+            for f in liveFolders {
+                if let pid = f.parentFolderId, expiredFolderIds.contains(pid) { f.parentFolderId = nil }
+            }
+        }
+        for f in deletedFolders where expiredFolderIds.contains(f.id) {
             context.delete(f)
         }
 
         // Notebooks
         let deletedNotebooks = (try? context.fetch(
-            FetchDescriptor<Notebook>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Notebook>(predicate: #Predicate { $0.deletedAt != nil })
         )) ?? []
         for nb in deletedNotebooks where (nb.deletedAt ?? .distantFuture) < cutoff {
             purgeNotebookFiles(nb)
@@ -2271,7 +2299,7 @@ extension StorageService {
         // covered them, but cascade only runs when the PARENT row
         // dies; a page deleted on its own sat in Trash forever.
         let deletedPages = (try? context.fetch(
-            FetchDescriptor<Page>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Page>(predicate: #Predicate { $0.deletedAt != nil })
         )) ?? []
         for page in deletedPages where (page.deletedAt ?? .distantFuture) < cutoff {
             purgeAllElements(forPageIds: [page.id])
@@ -2305,13 +2333,13 @@ extension StorageService {
     /// how many records the Purge action will hard-delete.
     func softDeletedTotalCount() -> Int {
         let subjects = (try? context.fetch(
-            FetchDescriptor<Subject>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Subject>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         ))?.count ?? 0
         let folders = (try? context.fetch(
-            FetchDescriptor<Folder>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Folder>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         ))?.count ?? 0
         let notebooks = (try? context.fetch(
-            FetchDescriptor<Notebook>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Notebook>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         ))?.count ?? 0
         return subjects + folders + notebooks
     }
@@ -2323,7 +2351,7 @@ extension StorageService {
         // cascade, and individually-deleted pages/elements are
         // included (they were skipped entirely before).
         let allSubjects = (try? context.fetch(
-            FetchDescriptor<Subject>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Subject>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         )) ?? []
         for s in allSubjects {
             for nb in s.notebooks ?? [] {
@@ -2333,12 +2361,12 @@ extension StorageService {
         }
 
         let allFolders = (try? context.fetch(
-            FetchDescriptor<Folder>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Folder>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         )) ?? []
         allFolders.forEach { context.delete($0) }
 
         let allNotebooks = (try? context.fetch(
-            FetchDescriptor<Notebook>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Notebook>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         )) ?? []
         for nb in allNotebooks {
             purgeNotebookFiles(nb)
@@ -2346,7 +2374,7 @@ extension StorageService {
         }
 
         let allPages = (try? context.fetch(
-            FetchDescriptor<Page>(predicate: #Predicate { $0.isDeleted == true })
+            FetchDescriptor<Page>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         )) ?? []
         for page in allPages {
             purgeAllElements(forPageIds: [page.id])

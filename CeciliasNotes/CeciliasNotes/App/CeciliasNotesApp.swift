@@ -259,6 +259,16 @@ struct CeciliasNotesApp: App {
                         }
                     }
 
+                    // Trash expiry: permanently remove anything that
+                    // has sat in Trash for more than 30 days. Touches
+                    // only trashed records. Delayed a minute so an
+                    // iCloud import that restores an item on another
+                    // device has a chance to land first.
+                    Task(priority: .background) { @MainActor in
+                        try? await Task.sleep(nanoseconds: 60_000_000_000)
+                        try? StorageService.shared.purgeExpiredDeletedRecords()
+                    }
+
                     // .inkbook ingest: watch the iCloud Inbox folder
                     // for files dropped by external agents (e.g. the
                     // cecilias-notes-mcp server running on macOS).

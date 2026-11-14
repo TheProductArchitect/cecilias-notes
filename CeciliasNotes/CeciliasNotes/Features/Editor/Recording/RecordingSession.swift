@@ -134,6 +134,7 @@ final class RecordingSession: ObservableObject {
     private var audioRecorder: AudioRecorder?
     private var dictationRecorder: LectureRecorder?
     private var pendingRecordingURL: URL?
+    private var isStopping = false
 
     /// Subscribers for `LectureRecorder.$liveTranscript` (Dictation
     /// only) and the elapsed-timer.
@@ -485,6 +486,11 @@ final class RecordingSession: ObservableObject {
     /// with the full transcript + audio strip element placed above
     /// the first transcript text element (paired-block layout).
     func stop() async {
+        // A second Stop tap while the first is still tearing down
+        // must not run the finalize path twice.
+        guard !isStopping else { return }
+        isStopping = true
+        defer { isStopping = false }
         switch state {
         case .idle:
             return

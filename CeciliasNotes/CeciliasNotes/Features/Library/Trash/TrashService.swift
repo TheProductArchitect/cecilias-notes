@@ -379,22 +379,22 @@ final class TrashService {
     /// bool plays nicer with SwiftData's `#Predicate` than a
     /// nil-comparison on the Date column.
     private func fetchDeletedSubjects() -> [Subject] {
-        let d = FetchDescriptor<Subject>(predicate: #Predicate { $0.isDeleted == true })
+        let d = FetchDescriptor<Subject>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         return (try? context.fetch(d)) ?? []
     }
 
     private func fetchDeletedFolders() -> [Folder] {
-        let d = FetchDescriptor<Folder>(predicate: #Predicate { $0.isDeleted == true })
+        let d = FetchDescriptor<Folder>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         return (try? context.fetch(d)) ?? []
     }
 
     private func fetchDeletedNotebooks() -> [Notebook] {
-        let d = FetchDescriptor<Notebook>(predicate: #Predicate { $0.isDeleted == true })
+        let d = FetchDescriptor<Notebook>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         return (try? context.fetch(d)) ?? []
     }
 
     private func fetchDeletedPages() -> [Page] {
-        let d = FetchDescriptor<Page>(predicate: #Predicate { $0.isDeleted == true })
+        let d = FetchDescriptor<Page>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         return (try? context.fetch(d)) ?? []
     }
 
