@@ -39,8 +39,10 @@ struct MacAppCommands: Commands {
                 .disabled(menuState.recentNotebooks.isEmpty)
             Button("Export…") { NotificationCenter.default.post(name: .macExport, object: nil) }
                 .keyboardShortcut("e")
+                .disabled(!menuState.editorIsOpen)
             Button("Print…") { NotificationCenter.default.post(name: .macPrint, object: nil) }
                 .keyboardShortcut("p")
+                .disabled(!menuState.editorIsOpen)
         }
         CommandMenu("Find") {
             Button("Search Library…") {
@@ -51,6 +53,7 @@ struct MacAppCommands: Commands {
                 NotificationCenter.default.post(name: .macSearchInNotebook, object: nil)
             }
             .keyboardShortcut("f", modifiers: [.command, .shift])
+            .disabled(!menuState.editorIsOpen)
         }
         CommandGroup(after: .sidebar) {
             Button("Toggle Sidebar") {
@@ -59,8 +62,10 @@ struct MacAppCommands: Commands {
             .keyboardShortcut("s", modifiers: [.command, .option])
         }
         CommandGroup(after: .undoRedo) {
+            // Insert Text and Generate Quiz also work from the library.
             Button("Insert Text") { NotificationCenter.default.post(name: .macInsertText, object: nil) }
                 .keyboardShortcut("t")
+            Group {
             Button("Insert Image…") {
                 NotificationCenter.default.post(name: .macInsertImage, object: nil)
             }
@@ -93,6 +98,8 @@ struct MacAppCommands: Commands {
             Button("Copy Handwriting as Text") {
                 NotificationCenter.default.post(name: .macCopyHandwritingOCR, object: nil)
             }
+            }
+            .disabled(!menuState.editorIsOpen)
             Button("Generate Quiz…") {
                 NotificationCenter.default.post(name: .macGenerateQuiz, object: nil)
             }
@@ -101,8 +108,10 @@ struct MacAppCommands: Commands {
                 NotificationCenter.default.post(name: .macCopyPage, object: nil)
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(!menuState.editorIsOpen)
         }
         CommandMenu("Page") {
+            Group {
             Button("Add Page") {
                 NotificationCenter.default.post(name: .macAddPage, object: nil)
             }
@@ -124,8 +133,11 @@ struct MacAppCommands: Commands {
             Button("Delete Page") {
                 NotificationCenter.default.post(name: .macDeletePage, object: nil)
             }
+            }
+            .disabled(!menuState.editorIsOpen)
         }
         CommandMenu("View") {
+            Group {
             Button("Zoom In") {
                 NotificationCenter.default.post(name: .macZoomIn, object: nil)
             }
@@ -138,6 +150,8 @@ struct MacAppCommands: Commands {
                 NotificationCenter.default.post(name: .macZoomReset, object: nil)
             }
             .keyboardShortcut("0")
+            }
+            .disabled(!menuState.editorIsOpen)
             Button("Focus Mode") {
                 NotificationCenter.default.post(name: .macToggleFocusMode, object: nil)
             }
@@ -153,6 +167,7 @@ struct MacAppCommands: Commands {
             }
             .keyboardShortcut("k")
             Divider()
+            Group {
             Button("Select Next Element") {
                 NotificationCenter.default.post(name: .macSelectNextElement, object: nil)
             }
@@ -165,6 +180,8 @@ struct MacAppCommands: Commands {
                 NotificationCenter.default.post(name: .macDeleteSelectedElement, object: nil)
             }
             .keyboardShortcut(.delete, modifiers: .command)
+            }
+            .disabled(!menuState.editorIsOpen)
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") {

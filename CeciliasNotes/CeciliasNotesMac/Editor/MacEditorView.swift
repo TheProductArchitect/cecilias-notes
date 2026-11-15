@@ -112,6 +112,7 @@ struct MacEditorView: View {
         ))
         .background(theme.background)
         .onAppear {
+            MacMenuState.shared.editorDidAppear()
             MacStateUpdates.deferred {
                 if state.selectedPageID == nil {
                     state.selectedPageID = displayPages.first?.id
@@ -133,6 +134,7 @@ struct MacEditorView: View {
             }
         }
         .onDisappear {
+            MacMenuState.shared.editorDidDisappear()
             richTextController.detach()
             publishHandoff()
         }

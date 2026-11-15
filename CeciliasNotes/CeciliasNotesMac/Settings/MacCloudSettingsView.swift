@@ -175,6 +175,11 @@ struct MacCloudSettingsView: View {
     }
 
     private func refreshAccountStatus() async {
+        #if DEBUG
+        // Hermetic test launches run unsigned, and an unsigned build
+        // traps inside CKContainer(identifier:) (no iCloud entitlement).
+        if UserDefaults.standard.string(forKey: "CNHermeticRoot") != nil { return }
+        #endif
         let status = try? await CKContainer(identifier: "iCloud.app.ceciliasnotes")
             .accountStatus()
         await MainActor.run { iCloudAccountStatus = status }

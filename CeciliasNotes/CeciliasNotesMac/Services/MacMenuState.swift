@@ -12,6 +12,23 @@ final class MacMenuState: ObservableObject {
 
     @Published private(set) var recentNotebooks: [RecentItem] = []
 
+    /// True while at least one notebook editor is on screen. The
+    /// editor-only menu commands (Insert, Page, Zoom, Export, Print…)
+    /// are disabled without it — they used to stay enabled and
+    /// silently do nothing from the library.
+    @Published private(set) var editorIsOpen = false
+    private var openEditors = 0
+
+    func editorDidAppear() {
+        openEditors += 1
+        if !editorIsOpen { editorIsOpen = true }
+    }
+
+    func editorDidDisappear() {
+        openEditors = max(0, openEditors - 1)
+        if openEditors == 0, editorIsOpen { editorIsOpen = false }
+    }
+
     func refresh() {
         recentNotebooks = StorageService.shared
             .fetchRecentNotebooks(limit: 10)
