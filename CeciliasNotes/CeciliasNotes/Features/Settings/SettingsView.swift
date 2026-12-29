@@ -73,11 +73,28 @@ struct SettingsView: View {
                     .fill(theme.hairline)
                     .frame(width: 0.5)
 
-                detailView
+                tabletDetail
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.surface)
             }
         }
+    }
+
+    /// The detail pane needs its own stack: About pushes the privacy
+    /// policy and the shortcut list, and a NavigationLink outside a
+    /// stack is permanently disabled. A new identity per section pops
+    /// whatever the previous section had pushed.
+    @ViewBuilder
+    private var tabletDetail: some View {
+#if os(iOS)
+        NavigationStack {
+            detailView
+                .toolbar(.hidden, for: .navigationBar)
+        }
+        .id(selectedSection)
+#else
+        detailView
+#endif
     }
 
     /// iPhone NavigationStack — iOS only.

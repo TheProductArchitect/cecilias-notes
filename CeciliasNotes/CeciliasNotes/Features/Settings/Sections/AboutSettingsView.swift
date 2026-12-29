@@ -6,6 +6,9 @@ import SwiftUI
 struct AboutSettingsView: View {
     @ObservedObject var viewModel: SettingsViewModel
     @Environment(\.theme) private var theme
+    @State private var showsFeedbackAddress = false
+
+    private static let feedbackAddress = "feedback@ceciliasnotes.app"
 
     var body: some View {
         ScrollView {
@@ -22,6 +25,12 @@ struct AboutSettingsView: View {
             .padding(.bottom, 28)
         }
         .background(theme.surface)
+        .alert("No mail app is set up", isPresented: $showsFeedbackAddress) {
+            Button("Copy Address") { UIPasteboard.general.string = Self.feedbackAddress }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Write to \(Self.feedbackAddress).")
+        }
     }
 
     // MARK: Cecilia brand moment
@@ -152,11 +161,13 @@ struct AboutSettingsView: View {
     }
 
     private func sendFeedback() {
-        let address = "feedback@ceciliasnotes.app"
         let subject = "Cecilia's Notes Feedback — \(viewModel.appVersion)"
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        guard let url = URL(string: "mailto:\(address)?subject=\(subject)") else { return }
-        UIApplication.shared.open(url)
+        guard let url = URL(string: "mailto:\(Self.feedbackAddress)?subject=\(subject)") else { return }
+        UIApplication.shared.open(url) { opened in
+            // Without a mail app the tap would otherwise do nothing.
+            if !opened { showsFeedbackAddress = true }
+        }
     }
 }
 

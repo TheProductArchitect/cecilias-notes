@@ -115,4 +115,31 @@ final class SettingsUITests: XCTestCase {
         if isPhone { app.navigationBars.buttons.element(boundBy: 0).tap() }
         app.buttons["done"].tap()
     }
+
+    /// Privacy policy and keyboard shortcuts were dead links on iPad
+    /// (disabled: no NavigationStack around the detail pane).
+    @MainActor
+    func test_settings_aboutLinksOpen() throws {
+        let app = makeApp()
+        app.launch()
+        completeOnboardingIfNeeded(in: app)
+        let gear = app.buttons.matching(identifier: "gearshape").firstMatch
+        XCTAssertTrue(gear.waitForExistence(timeout: 8))
+        gear.tap()
+        let about = app.buttons["about"].firstMatch
+        XCTAssertTrue(about.waitForExistence(timeout: 5))
+        about.tap()
+
+        for (link, title) in [("privacy policy", "Privacy"),
+                              ("keyboard shortcuts", "Keyboard Shortcuts")] {
+            let row = app.buttons[link].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "About should list '\(link)'")
+            XCTAssertTrue(row.isEnabled, "'\(link)' must be tappable")
+            row.tap()
+            let bar = app.navigationBars[title]
+            XCTAssertTrue(bar.waitForExistence(timeout: 5), "'\(link)' should open its page")
+            bar.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "Back should return to About")
+        }
+    }
 }
