@@ -193,7 +193,13 @@ final class CeciliasNotesFileWatcher {
             switch url.pathExtension.lowercased() {
             case "inkbook":
                 recordEvent(filename: url.lastPathComponent, kind: .imported)
-                CeciliasNotesImporter.shared.importFile(at: url)
+                // Consume the file only when this device passes the
+                // notebook on through iCloud. With database sync off it
+                // must stay for the user's other devices.
+                CeciliasNotesImporter.shared.importFile(
+                    at: url,
+                    consume: CloudKitContainerState.status == .privateDatabase
+                )
             case NotebookArchive.fileExtension:
                 // Full-fidelity notebook received (multipeer send or a
                 // .ceciliabook dropped into the Inbox). Import as a

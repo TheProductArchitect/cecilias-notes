@@ -9,19 +9,15 @@ import SwiftData
 /// **Concurrency strategy (v1.1).** Incoming files declare an
 /// `mcp_action`:
 ///
-///   • `create` / nil / unknown → wholesale replace of pages
-///     (back-compat with pre-v1.1 MCPs and any non-MCP writer)
+///   • notebook missing → create it, whatever the action
 ///   • `replace` → wholesale replace, explicit
-///   • `append` → optimistic concurrency check:
-///       - notebook missing → create (MCP got out of sync; accept)
-///       - notebook present and live `updatedAt` matches the
-///         file's `base_updated_at` → safe wholesale replace (no
-///         iPad edits since the MCP read)
-///       - notebook present but `updatedAt` ≠ `base_updated_at` →
-///         **conflict**: keep every page currently on the notebook
-///         and append only incoming pages whose `id` is not
-///         already present locally. The iPad's concurrent edits
-///         survive.
+///   • anything else → merge: keep every local page (with its ink,
+///     images and audio) and the local title / subject / cover, and
+///     add only incoming pages whose `id` is new.
+///
+/// `.inkbook` files carry text only, so replacing a page always loses
+/// whatever was drawn on it. That is why `append` with an up-to-date
+/// base and a repeated `create` merge too (they used to replace).
 ///
 /// All persistence work runs on the main actor because the SwiftData
 /// `ModelContext` reachable through `StorageService.shared` is
@@ -46,13 +42,21 @@ final class CeciliasNotesImporter {
     /// manual "Import" command. Reads/parses off-main, then hops back
     /// to persist. Logs and swallows errors — a single malformed
     /// file must never crash the importer loop.
-    func importFile(at url: URL) {
+    ///
+    /// `consume`: remove the file once it is imported and mirrored, so
+    /// it isn't offered again on the next launch.
+    @discardableResult
+    func importFile(at url: URL, consume: Bool = false) -> Task<Void, Never> {
         let previous = lastImportTask
-        lastImportTask = Task.detached(priority: .utility) {
+        let task = Task.detached(priority: .utility) {
             // FIFO: wait for the prior import to fully persist first.
             await previous?.value
             do {
                 let file = try CeciliasNotesParser.parse(url: url)
+                if InkbookImportLedger.contains(file) {
+                    if consume { Self.removeInboxFile(at: url, ifStill: file) }
+                    return
+                }
                 // Archive each page's rendered string to `Data` here on
                 // the detached task. `NSAttributedString` isn't Sendable
                 // (NSObject-backed), so capturing it in the `MainActor`
@@ -78,11 +82,18 @@ final class CeciliasNotesImporter {
                         return unarchived
                     }
                     do {
-                        try CeciliasNotesImporter.shared.persist(
+                        let notebook = try CeciliasNotesImporter.shared.persist(
                             file: file,
                             pageRichText: pageRichText,
                             sourceFilename: url.lastPathComponent
                         )
+                        InkbookImportLedger.record(file)
+                        // Mirror the result for the MCP read tools, and
+                        // only then drop the Inbox copy: the notebook is
+                        // always visible to them in one place or the other.
+                        CeciliasNotesExporter.shared.export(notebook) {
+                            if consume { Self.removeInboxFile(at: url, ifStill: file) }
+                        }
                     } catch {
                         Self.log("persist failed for \(url.lastPathComponent): \(error)")
                     }
@@ -91,6 +102,21 @@ final class CeciliasNotesImporter {
                 await Self.logAsync("parse failed for \(url.lastPathComponent): \(error)")
             }
         }
+        lastImportTask = task
+        return task
+    }
+
+    /// Deletes a processed Inbox file, unless a newer write has replaced
+    /// it since it was read (the MCP server reuses one filename per
+    /// notebook for appends).
+    nonisolated private static func removeInboxFile(at url: URL, ifStill file: CeciliasNotesFile) {
+        guard let current = try? CeciliasNotesParser.parse(url: url),
+              InkbookImportLedger.key(for: current) == InkbookImportLedger.key(for: file)
+        else { return }
+        var error: NSError?
+        NSFileCoordinator(filePresenter: nil).coordinate(
+            writingItemAt: url, options: .forDeleting, error: &error
+        ) { try? FileManager.default.removeItem(at: $0) }
     }
 
     // MARK: Persistence (main actor)
@@ -99,7 +125,7 @@ final class CeciliasNotesImporter {
         file: CeciliasNotesFile,
         pageRichText: [NSAttributedString],
         sourceFilename: String
-    ) throws {
+    ) throws -> Notebook {
         let context = StorageService.shared.context
 
         let notebookId = UUID(uuidString: file.id) ?? UUID()
@@ -143,62 +169,65 @@ final class CeciliasNotesImporter {
             context.insert(notebook)
         }
 
-        // Mutate top-level metadata in lockstep on both create + update
-        // paths so updates pick up renames / subject moves / tone
-        // changes from the agent.
-        notebook.title    = file.title
-        notebook.pageSize = CeciliasNotesFile.pageSize(from: file.page_size)
-        // Agent-authored notebooks always land on the blank template
-        // regardless of the `page_template` field. Agents emit typed
-        // text — never strokes — and typed text on a ruled / dot-grid
-        // background never lines up with the rule spacing (typography
-        // metrics aren't a multiple of the 7-10mm rule lines), which
-        // makes every MCP-created page look broken. Blank gives the
-        // text a clean ground without arguing with the design intent.
-        // The field is preserved in the round-tripped mirror so the
-        // agent's choice isn't silently mutated on the next read.
-        let requestedTemplate = CeciliasNotesFile.pageTemplate(from: file.page_template)
-        let isAgentAuthored = file.agent != nil
-        notebook.defaultTemplate = isAgentAuthored ? .blank : requestedTemplate
-        if let toneSubjectId = try? ensureSubject(named: file.subject, context: context) {
-            notebook.subjectId = toneSubjectId
-            if let s = try? context.fetch(
-                FetchDescriptor<Subject>(predicate: #Predicate { $0.id == toneSubjectId })
-            ).first {
-                notebook.subject = s
+        // Metadata comes from the file only when the file defines the
+        // notebook (new, or an explicit replace). A merge leaves it
+        // alone: the agent's copy may predate a rename, a move to
+        // another subject or a new cover made in the app.
+        if strategy == .replace {
+            notebook.title    = file.title
+            notebook.pageSize = CeciliasNotesFile.pageSize(from: file.page_size)
+            // Agent-authored notebooks always land on the blank template
+            // regardless of the `page_template` field. Agents emit typed
+            // text — never strokes — and typed text on a ruled / dot-grid
+            // background never lines up with the rule spacing (typography
+            // metrics aren't a multiple of the 7-10mm rule lines), which
+            // makes every MCP-created page look broken. Blank gives the
+            // text a clean ground without arguing with the design intent.
+            // The field is preserved in the round-tripped mirror so the
+            // agent's choice isn't silently mutated on the next read.
+            let requestedTemplate = CeciliasNotesFile.pageTemplate(from: file.page_template)
+            let isAgentAuthored = file.agent != nil
+            notebook.defaultTemplate = isAgentAuthored ? .blank : requestedTemplate
+            if let toneSubjectId = try? ensureSubject(named: file.subject, context: context) {
+                notebook.subjectId = toneSubjectId
+                if let s = try? context.fetch(
+                    FetchDescriptor<Subject>(predicate: #Predicate { $0.id == toneSubjectId })
+                ).first {
+                    notebook.subject = s
+                }
             }
-        }
-        if let tone = CeciliasNotesFile.coverTone(from: file.cover_tone) {
-            CoverToneStore.setTone(tone, for: notebook.id)
-        }
+            if let tone = CeciliasNotesFile.coverTone(from: file.cover_tone) {
+                CoverToneStore.setTone(tone, for: notebook.id)
+            }
 
-        // Agent attribution — persist EVERY field verbatim so the
-        // mirror's `agent` block round-trips exactly. The previous
-        // setup dropped `tool` / `tool_version` on the floor and
-        // the exporter hard-coded substitutes, which corrupted the
-        // attribution metadata external agents rely on for version
-        // gating ("tool_version '1.0.1' becomes '1'" bug).
-        if let agent = file.agent {
-            notebook.isAgentWritten   = true
-            notebook.agentName        = agent.written_by
-            notebook.agentModel       = agent.model
-            notebook.agentTool        = agent.tool
-            notebook.agentToolVersion = agent.tool_version
-        } else {
-            notebook.isAgentWritten   = false
-            notebook.agentName        = nil
-            notebook.agentModel       = nil
-            notebook.agentTool        = nil
-            notebook.agentToolVersion = nil
-        }
-        notebook.sourceInkbookFilename = sourceFilename
-        let isNewNotebook = existing == nil
-        NotebookOriginRecorder.applyImport(from: file, to: notebook, isNew: isNewNotebook)
-        if let created = NotebookOriginRecorder.parseISO8601(file.created_at), isNewNotebook {
-            notebook.createdAt = created
-        }
-        if let updated = NotebookOriginRecorder.parseISO8601(file.updated_at) {
-            notebook.updatedAt = updated
+            // Agent attribution — persist EVERY field verbatim so the
+            // mirror's `agent` block round-trips exactly. The previous
+            // setup dropped `tool` / `tool_version` on the floor and
+            // the exporter hard-coded substitutes, which corrupted the
+            // attribution metadata external agents rely on for version
+            // gating ("tool_version '1.0.1' becomes '1'" bug).
+            if let agent = file.agent {
+                notebook.isAgentWritten   = true
+                notebook.agentName        = agent.written_by
+                notebook.agentModel       = agent.model
+                notebook.agentTool        = agent.tool
+                notebook.agentToolVersion = agent.tool_version
+            } else {
+                notebook.isAgentWritten   = false
+                notebook.agentName        = nil
+                notebook.agentModel       = nil
+                notebook.agentTool        = nil
+                notebook.agentToolVersion = nil
+            }
+            notebook.sourceInkbookFilename = sourceFilename
+            let isNewNotebook = existing == nil
+            NotebookOriginRecorder.applyImport(from: file, to: notebook, isNew: isNewNotebook)
+            if let created = NotebookOriginRecorder.parseISO8601(file.created_at), isNewNotebook {
+                notebook.createdAt = created
+            }
+            if let updated = NotebookOriginRecorder.parseISO8601(file.updated_at) {
+                notebook.updatedAt = updated
+            }
         }
 
         // Rebuild pages — behaviour depends on `strategy`:
@@ -221,6 +250,7 @@ final class CeciliasNotesImporter {
         if strategy == .replace { notebook.pages = [] }
 
         var nextPageNumber = basePageNumber + 1
+        var addedPages = 0
         for (idx, pageNode) in sortedPages.enumerated() {
             let candidateId = UUID(uuidString: pageNode.id)
             // Append-strategy skip: already on the notebook.
@@ -248,6 +278,7 @@ final class CeciliasNotesImporter {
             context.insert(page)
             notebook.pages = (notebook.pages ?? []) + [page]
             nextPageNumber += 1
+            addedPages += 1
 
             // Single full-width TextBlock per page carrying the
             // rendered attributed string for every block on that
@@ -285,6 +316,9 @@ final class CeciliasNotesImporter {
         notebook.totalPageCount = (notebook.pages ?? [])
             .filter { !$0.isDeleted && $0.deletedAt == nil }.count
 
+        // Everything in the file was already here (a repeat delivery).
+        if strategy == .append, addedPages == 0 { return notebook }
+
         if strategy == .append, let prior = existing {
             let resolution: String
             switch file.parsedMCPAction {
@@ -307,12 +341,12 @@ final class CeciliasNotesImporter {
             )
         }
 
+        if strategy == .append {
+            let incoming = NotebookOriginRecorder.parseISO8601(file.updated_at) ?? Date()
+            notebook.updatedAt = max(notebook.updatedAt, incoming)
+        }
         try context.save()
-
-        // Mirror the imported notebook to the MCP-readable directory so that
-        // list_notebooks / read_notebook / search_notes tools see it
-        // immediately without waiting for a user-triggered export.
-        CeciliasNotesExporter.shared.export(notebook)
+        return notebook
     }
 
     // MARK: Concurrency strategy
@@ -334,37 +368,12 @@ final class CeciliasNotesImporter {
         existing: Notebook?
     ) -> PageWriteStrategy {
         // No existing notebook: nothing to preserve, always replace.
-        guard let existing else { return .replace }
-
-        switch file.parsedMCPAction {
-        case .create:
-            // Notebook somehow already exists despite the MCP
-            // intending to create it — treat the MCP's view as
-            // authoritative (it wins on the dedupe-by-id case).
-            return .replace
-        case .replace:
-            // Explicit "overwrite no matter what" — honour it.
-            return .replace
-        case .append:
-            // Honour the optimistic-concurrency check when the
-            // writer supplied `base_updated_at`: equal bases →
-            // safe replace; mismatched / missing → merge. Either
-            // way the merge path preserves iPad state for any
-            // page id the incoming file doesn't carry.
-            if let base = file.base_updated_at, !base.isEmpty,
-               Self.iso.string(from: existing.updatedAt) == base {
-                return .replace
-            }
-            return .append
-        case nil:
-            // No declared action (older MCPs, hand-dropped files).
-            // The old default was wholesale replace, which lost
-            // iPad work whenever the writer's view was stale —
-            // by the time the file hits the Inbox, the iPad has
-            // almost always moved on. Default to id-merge so the
-            // safe path is the one that wins by accident.
-            return .append
-        }
+        guard existing != nil else { return .replace }
+        // Only an explicit overwrite may discard local pages. A
+        // matching `base_updated_at` is NOT proof that replacing is
+        // safe: the agent read a text-only mirror, so it never had the
+        // page's ink, images or audio to send back.
+        return file.parsedMCPAction == .replace ? .replace : .append
     }
 
     /// Same formatter the exporter uses (default options →
@@ -462,5 +471,35 @@ final class CeciliasNotesImporter {
     }
     private static func logAsync(_ message: String) async {
         await MainActor.run { log(message) }
+    }
+}
+
+// MARK: - Import ledger
+
+/// Remembers which `.inkbook` writes this device has already imported.
+/// The watcher's own memory is per-launch, so without this every file
+/// still in the Inbox was imported again on each launch, bringing
+/// permanently deleted notebooks back.
+nonisolated enum InkbookImportLedger {
+    private static let defaultsKey = "ceciliasnotes.inkbook.importedWrites"
+    private static let capacity = 1000
+
+    static func key(for file: CeciliasNotesFile) -> String {
+        "\(file.id.lowercased())|\(file.updated_at)|\(file.pages.count)"
+    }
+
+    static func contains(_ file: CeciliasNotesFile) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []).contains(key(for: file))
+    }
+
+    /// Main actor only so two records can't interleave their
+    /// read-modify-write.
+    @MainActor
+    static func record(_ file: CeciliasNotesFile) {
+        var keys = UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
+        let new = key(for: file)
+        guard !keys.contains(new) else { return }
+        keys.append(new)
+        UserDefaults.standard.set(Array(keys.suffix(capacity)), forKey: defaultsKey)
     }
 }

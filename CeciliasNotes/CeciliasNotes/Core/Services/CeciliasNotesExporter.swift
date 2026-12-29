@@ -42,10 +42,12 @@ final class CeciliasNotesExporter {
     /// actor stalled it for seconds on large libraries; combined
     /// with `scheduleExportAll` at backgrounding time that ate the
     /// ~5 s watchdog budget → 0x8badf00d terminations (ANRs).
-    func export(_ notebook: Notebook) {
+    /// `completion` runs after the mirror file is written.
+    func export(_ notebook: Notebook, completion: (@Sendable () -> Void)? = nil) {
         Self.exportInBackground(
             notebookIds: [notebook.id],
-            container: StorageService.shared.container
+            container: StorageService.shared.container,
+            completion: completion
         )
     }
 
@@ -86,9 +88,10 @@ final class CeciliasNotesExporter {
     /// isolation boundary, model objects never do.
     nonisolated private static func exportInBackground(
         notebookIds: [UUID],
-        container: ModelContainer
+        container: ModelContainer,
+        completion: (@Sendable () -> Void)? = nil
     ) {
-        guard !isUnitTestHost else { return }
+        guard !isUnitTestHost else { completion?(); return }
         Task.detached(priority: .utility) {
             await exportSerializer.enqueue {
                 let context = ModelContext(container)
@@ -100,6 +103,7 @@ final class CeciliasNotesExporter {
                     let file = buildFile(for: notebook, context: context)
                     await writeFile(file, notebookId: notebookId)
                 }
+                completion?()
             }
         }
     }

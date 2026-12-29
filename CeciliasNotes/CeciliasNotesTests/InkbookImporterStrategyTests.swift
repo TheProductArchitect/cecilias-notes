@@ -84,12 +84,13 @@ final class InkbookImporterStrategyTests: XCTestCase {
         XCTAssertEqual(importer.pageWriteStrategy(for: file, existing: nb), .append)
     }
 
-    /// **`create`** with an existing notebook — wholesale replace.
-    func test_create_replaces() {
+    /// **`create`** with an existing notebook is a repeat delivery
+    /// (direct + iCloud, or a relaunch) — merge, never wipe.
+    func test_create_onExistingNotebook_merges() {
         let importer = CeciliasNotesImporter.shared
         let nb = makeNotebook(updatedAt: iso.date(from: "2026-06-10T10:00:00Z")!)
         let file = makeFile(action: "create", baseUpdatedAt: nil)
-        XCTAssertEqual(importer.pageWriteStrategy(for: file, existing: nb), .replace)
+        XCTAssertEqual(importer.pageWriteStrategy(for: file, existing: nb), .append)
     }
 
     /// **`replace`** — wholesale replace regardless of base value.
@@ -100,9 +101,9 @@ final class InkbookImporterStrategyTests: XCTestCase {
         XCTAssertEqual(importer.pageWriteStrategy(for: stale, existing: nb), .replace)
     }
 
-    /// **`append` with matching base** — no concurrent iPad edit
-    /// since the MCP read; safe to wholesale replace.
-    func test_append_matchingBase_replaces() {
+    /// **`append` with matching base** — still a merge: the agent only
+    /// saw text, so replacing would drop ink, images and audio.
+    func test_append_matchingBase_merges() {
         let importer = CeciliasNotesImporter.shared
         let now = iso.date(from: "2026-06-10T10:00:00Z")!
         let nb = makeNotebook(updatedAt: now)
@@ -110,7 +111,7 @@ final class InkbookImporterStrategyTests: XCTestCase {
             action: "append",
             baseUpdatedAt: iso.string(from: now)
         )
-        XCTAssertEqual(importer.pageWriteStrategy(for: file, existing: nb), .replace)
+        XCTAssertEqual(importer.pageWriteStrategy(for: file, existing: nb), .append)
     }
 
     /// **`append` with mismatched base** — iPad has edits the MCP

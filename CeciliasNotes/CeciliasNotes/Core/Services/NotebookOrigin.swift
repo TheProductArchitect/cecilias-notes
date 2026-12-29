@@ -111,7 +111,13 @@ enum NotebookOriginRecorder {
     }
 
     static func parseISO8601(_ string: String) -> Date? {
-        ISO8601DateFormatter().date(from: string)
+        // The app writes whole seconds; the MCP server (JavaScript
+        // `toISOString`) writes milliseconds, which the default
+        // options reject.
+        let formatter = ISO8601DateFormatter()
+        if let date = formatter.date(from: string) { return date }
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: string)
     }
 
     private static func applyStructuredOrigin(

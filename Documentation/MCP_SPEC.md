@@ -97,10 +97,9 @@ Resolved in `CeciliasNotesImporter.pageWriteStrategy` (unit-tested):
 | `mcp_action` | Notebook exists? | Result |
 |---|---|---|
 | any / none | no | create fresh |
-| `create` | yes | **replace** (MCP view authoritative on id collision) |
+| `create` | yes | **merge** (a repeat delivery: direct + iCloud, or a relaunch) |
 | `replace` | yes | **replace** (explicit overwrite) |
-| `append` | yes, `base_updated_at` == live `updatedAt` | replace (no concurrent edit happened) |
-| `append` | yes, base mismatch/missing | **merge**: keep all live pages, add only incoming pages whose id is new |
+| `append` | yes, any `base_updated_at` | **merge**: keep all local pages, add only incoming pages whose id is new |
 | none (old MCPs, hand-dropped files) | yes | **merge** — the safe default; a stale writer must not clobber iPad work |
 
 Invariants:
@@ -108,10 +107,15 @@ Invariants:
 - Imports are **serialized FIFO in arrival order** (added 2026-07-03)
   — two rapid writes can't persist out of order even if the older
   file parses slower.
-- A `replace` deletes `Page`/`TextBlock` rows but **not** V6
-  `PageElement`s keyed by pageId — user ink survives a replace when
-  the agent keeps page ids stable. (Corollary: agents SHOULD reuse
-  page ids when rewriting a page's text.)
+- A **merge never changes local metadata** (title, subject, cover,
+  template) — the agent's copy may predate a change made in the app.
+- An explicit `replace` is destructive: `.inkbook` is text only, so the
+  old pages' ink, images and audio go with them. No MCP tool sends it.
+- Each write is imported once per device (`InkbookImportLedger`, keyed
+  by id + `updated_at` + page count). A device whose database syncs
+  through iCloud then removes the Inbox file, after the mirror is
+  written; with database sync off the file stays for other devices.
+- Timestamps may carry fractional seconds.
 
 ## 5. Rendering rules for agent content
 
@@ -220,6 +224,7 @@ When touching any of: `CeciliasNotesFile`, `CeciliasNotesParser`,
 
 | Date | Change |
 |---|---|
+| 2026-12-29 | Data-loss fix: `append` with a matching base and a repeated `create` now merge (they replaced, erasing ink). Merges leave local metadata alone. Imported files are recorded and removed from the Inbox. Millisecond timestamps parse. MCP server 2.3.0 merges queued Inbox pages into reads and appends, and drops queued writes on delete. |
 | 2026-07-03 | Doc created. Import pipeline serialized FIFO (out-of-order clobber fix). Documented blank-template rule, merge-by-default strategy, mirror guarantees, V6 text-layer limitation. |
 | 2026-07-07 | Hardening: parser rejects `.inkbook` files over 32 MB (`CeciliasNotesParser.maxFileBytes`) before reading them into memory; the same cap applies to multipeer file payloads and quiz MCP responses. Multipeer pairing window now closes after 5 wrong-code hellos (brute-force guard). No schema or write-semantics changes. |
 | 2026-07-07 | In-app "Send to Device": any platform can ship a notebook's `.inkbook` over the paired multipeer link (`MultipeerNotebookShare` → `"file"` payload → receiver Inbox → same importer, merge-by-default). Offered only for cross-Apple-Account peers — same-account devices sync via CloudKit and importing a mirror alongside it would duplicate the text layers. Pairing messages now exchange `householdHash` (additive) so both sides know which case they're in. MCP server 2.1.0 enforces the 32 MB cap at write time with an actionable error. |
