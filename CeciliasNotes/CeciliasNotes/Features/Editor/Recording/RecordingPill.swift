@@ -57,7 +57,7 @@ struct RecordingPill: View {
                     Text("Recording")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text(formatElapsed(session.elapsedSeconds))
+                    RecordingElapsedText(clock: session.clock, format: formatElapsed)
                         .font(.system(size: 13, weight: .regular, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.9))
                 }

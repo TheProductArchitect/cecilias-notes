@@ -440,7 +440,7 @@ private struct AudioElementStripContent: View {
             RecordingPulseDot()
                 .frame(width: 12, height: 12)
                 .padding(.leading, 4)
-            Text(format(recordingSession.elapsedSeconds))
+            RecordingElapsedText(clock: recordingSession.clock, format: format)
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundStyle(theme.foreground)
                 .lineLimit(1)

@@ -299,12 +299,18 @@ struct EditorToolbarView: View {
             // most entries are removed inside `moreMenuContent`
             // and only read-friendly items remain. Keep the menu
             // mounted so users can still discover those.
-            Menu { moreMenuContent } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(recessive(0.4))
-                    .frame(width: 32, height: 32)
-            }
+            EditorMoreMenu(
+                state: .init(
+                    canUndo: canUndo,
+                    isFullScreen: viewModel.isFullScreen,
+                    isFocusMode: viewModel.isFocusMode,
+                    canMutate: DeviceCapabilities.canMutate,
+                    canRunAI: AIService.shared.canRun,
+                    lightCover: tone.isLight
+                ),
+                tint: recessive(0.4)
+            ) { moreMenuContent }
+            .equatable()
         }
     }
 
@@ -596,5 +602,37 @@ struct EditorToolbarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - More menu
+
+/// The "…" menu, kept apart from the toolbar so it re-renders only when
+/// something it shows changes. Built inline, every toolbar update
+/// (autosave status, the recording clock, page changes) rebuilt the open
+/// menu, which made it freeze while a voice note was recording.
+private struct EditorMoreMenu<Content: View>: View, @MainActor Equatable {
+    struct Snapshot: Equatable {
+        let canUndo: Bool
+        let isFullScreen: Bool
+        let isFocusMode: Bool
+        let canMutate: Bool
+        let canRunAI: Bool
+        let lightCover: Bool
+    }
+
+    let state: Snapshot
+    let tint: Color
+    @ViewBuilder let content: () -> Content
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.state == rhs.state }
+
+    var body: some View {
+        Menu { content() } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(tint)
+                .frame(width: 32, height: 32)
+        }
     }
 }

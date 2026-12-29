@@ -94,7 +94,7 @@ struct FloatingRecordingControls: View {
         } label: {
             HStack(spacing: 8) {
                 recordingDot
-                Text(formatElapsed(session.elapsedSeconds))
+                RecordingElapsedText(clock: session.clock, format: formatElapsed)
                     .font(.system(size: 14, weight: .semibold, design: .monospaced))
                     .foregroundStyle(theme.foreground)
             }

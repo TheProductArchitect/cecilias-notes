@@ -33,11 +33,15 @@ final class RecordingSession: ObservableObject {
     static let shared = RecordingSession()
 
     @Published private(set) var state: State = .idle
-    /// Elapsed time since the recording started. Republished at
-    /// ~10 Hz by an internal timer so the floating controls + pill
-    /// can update their timers without each subscribing directly to
-    /// the underlying recorder.
-    @Published private(set) var elapsedSeconds: Double = 0
+    /// Elapsed time since the recording started, ticking at ~10 Hz.
+    /// Lives on its own object on purpose: publishing it from the
+    /// session re-rendered every view that observes the session ten
+    /// times a second — including the editor toolbar, whose open
+    /// "More" menu was rebuilt on every tick (main thread pinned,
+    /// menu unusable while recording). Timer labels observe
+    /// `clock` through `RecordingElapsedText`; nothing else does.
+    let clock = RecordingClock()
+    var elapsedSeconds: Double { clock.elapsedSeconds }
     /// One-shot banner content surfaced when a recording is cut
     /// short by an AVAudioSession interruption (phone call, Siri,
     /// etc.). Editor surfaces this through the existing media-error
@@ -178,21 +182,30 @@ final class RecordingSession: ObservableObject {
         interruptionMessage = nil
 
         let recorder = AudioRecorder()
-        do {
-            try await recorder.requestPermission()
-        } catch {
-            interruptionMessage = "Microphone access denied."
-            return
-        }
+        // UI tests on a Mac without a microphone: enter the recording
+        // state (strip, pill, clock) without opening the audio engine.
+        #if DEBUG
+        let simulatedMic = ProcessInfo.processInfo.arguments.contains("-CNSimulatedMic")
+        #else
+        let simulatedMic = false
+        #endif
 
         let contentId = UUID()
         MediaStorage.ensureDirectoriesExist()
         let fileURL = MediaStorage.url(for: .audio, id: contentId)
-        do {
-            try await recorder.start(outputURL: fileURL)
-        } catch {
-            interruptionMessage = "Couldn't start recording."
-            return
+        if !simulatedMic {
+            do {
+                try await recorder.requestPermission()
+            } catch {
+                interruptionMessage = "Microphone access denied."
+                return
+            }
+            do {
+                try await recorder.start(outputURL: fileURL)
+            } catch {
+                interruptionMessage = "Couldn't start recording."
+                return
+            }
         }
 
         let elementId = AudioElementCommit.createRecordingPlaceholder(
@@ -677,7 +690,7 @@ final class RecordingSession: ObservableObject {
         dictationRecorder = nil
         pendingRecordingURL = nil
         state = .idle
-        elapsedSeconds = 0
+        clock.elapsedSeconds = 0
     }
 
     // MARK: - Elapsed timer
@@ -687,7 +700,7 @@ final class RecordingSession: ObservableObject {
         let start = state.startTime ?? Date()
         elapsedTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.elapsedSeconds = Date().timeIntervalSince(start)
+                self?.clock.elapsedSeconds = Date().timeIntervalSince(start)
             }
         }
     }
@@ -730,6 +743,26 @@ final class RecordingSession: ObservableObject {
                 }
             }
         }
+    }
+}
+
+// MARK: - Recording clock
+
+/// The 10 Hz elapsed-time tick, kept apart from `RecordingSession`
+/// so only timer labels re-render with it.
+@MainActor
+final class RecordingClock: ObservableObject {
+    @Published fileprivate(set) var elapsedSeconds: Double = 0
+}
+
+/// A timer label that follows the recording clock on its own,
+/// without invalidating the view that hosts it.
+struct RecordingElapsedText: View {
+    @ObservedObject var clock: RecordingClock
+    let format: (Double) -> String
+
+    var body: some View {
+        Text(format(clock.elapsedSeconds))
     }
 }
 

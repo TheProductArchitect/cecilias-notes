@@ -837,6 +837,7 @@ struct EditorView: View {
             NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)
         ) { _ in
             Task { @MainActor in
+                guard viewModel.keyboardVisibleHeight != 0 else { return }
                 withAnimation(.ceciliasNotesSpring(CeciliasNotesSpring.smooth)) {
                     viewModel.keyboardVisibleHeight = 0
                 }
@@ -1177,7 +1178,10 @@ struct EditorView: View {
         guard let userInfo = note.userInfo,
               let frame    = userInfo[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
               let duration = userInfo[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double,
-              let curve    = userInfo[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt
+              let curve    = userInfo[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt,
+              // UIKit re-posts the same frame; publish changes only
+              // (see KeyboardObserver.apply).
+              viewModel.keyboardVisibleHeight != frame.height
         else { return }
         let options = UIView.AnimationOptions(rawValue: curve << 16)
         UIView.animate(withDuration: duration, delay: 0, options: options) {

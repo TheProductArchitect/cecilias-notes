@@ -61,10 +61,7 @@ final class KeyboardObserver: ObservableObject {
         // changes from within view updates" warning and, under
         // sustained churn, can cascade into a render loop.
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.isKeyboardVisible  = false
-            self.isFloatingKeyboard = false
-            self.keyboardHeight     = 0
+            self?.apply(visible: false, floating: false, height: 0)
         }
     }
 
@@ -86,10 +83,18 @@ final class KeyboardObserver: ObservableObject {
         // Defer the @Published writes — see `keyboardWillHide`
         // header comment for the SwiftUI view-update race.
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.isFloatingKeyboard = floating
-            self.isKeyboardVisible  = visible
-            self.keyboardHeight     = height
+            self?.apply(visible: visible, floating: floating, height: height)
         }
+    }
+
+    /// Publish real changes only. UIKit re-posts the same frame many
+    /// times while a menu and a focused text field negotiate the
+    /// keyboard; publishing each one re-rendered the library and the
+    /// editor under it, which refreshed the open menu, which made UIKit
+    /// post the frame again — a loop that pinned the main thread.
+    private func apply(visible: Bool, floating: Bool, height: CGFloat) {
+        if isFloatingKeyboard != floating { isFloatingKeyboard = floating }
+        if isKeyboardVisible  != visible  { isKeyboardVisible  = visible }
+        if keyboardHeight     != height   { keyboardHeight     = height }
     }
 }
