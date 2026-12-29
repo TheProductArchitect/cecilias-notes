@@ -184,7 +184,7 @@ struct MacSettingsView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(theme.accent)
 #endif
-                Text("no backend. no accounts. all data stays on your device.")
+                Text("no backend. no accounts. your notes stay on your devices and in your private iCloud.")
                     .font(.system(size: 11).italic())
                     .foregroundStyle(theme.foregroundSubtle)
             }

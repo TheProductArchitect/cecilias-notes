@@ -98,7 +98,7 @@ Made for iPhone, iPad, and Mac
 ```
 Cecilia's Notes for Mac is the desktop companion to your iPhone and iPad notebooks. Read handwriting from iPad, edit typed text, images, PDFs, stickies, and audio. Search, quiz, export, and ask your notes — all synced through the same iCloud library.
 
-  • Universal Purchase — one subscription unlocks iPad, iPhone, and Mac
+  • Universal Purchase — one app for iPad, iPhone, and Mac
   • Read iPad handwriting; edit everything else on Mac
   • Import PDFs as full notebooks or append pages to the open notebook
   • Rich text editing with find-and-replace, bold/italic/colour
@@ -113,6 +113,16 @@ notes,notebook,handwriting,apple pencil,pdf,quiz,dictation,study,ipad,ai,mcp,age
 *87 / 100 chars*
 
 ## What's New (limit 4000 chars, per-release)
+For version 3.1:
+```
+• Notes added by AI agents never overwrite your drawings, pages or titles
+• The editor menu stays responsive while you record a voice note
+• Search finds typed, dictated and sticky-note text
+• Restoring from Trash, duplicating and exporting page ranges are more reliable
+• Widgets work on iOS 17.6 and later
+• Stability fixes across iPhone, iPad and Mac
+```
+
 For version 3.0 — Mac compatibility + universal platform:
 ```
 • Native Mac app — type, review, search, quiz, and export on the desktop

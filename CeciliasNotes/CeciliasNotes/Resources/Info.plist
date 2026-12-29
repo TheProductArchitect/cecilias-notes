@@ -835,7 +835,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Cecilia's Notes lets you photograph and insert images directly into your notes.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Cecilia's Notes records audio for your notes. Recordings are stored on your device and never uploaded.</string>
+	<string>Cecilia's Notes records audio for your notes. Recordings stay on your device and, if you use iCloud sync, in your private iCloud.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Cecilia's Notes lets you insert photos from your photo library into your notes.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
