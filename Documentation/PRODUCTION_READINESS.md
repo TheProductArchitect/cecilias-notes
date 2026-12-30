@@ -16,7 +16,13 @@ known-and-accepted.
   Data's `isDeleted` shadows ours, so queries also check `deletedAt`
   (`DeletedStaysDeletedTests`).
 - Opening the More menu with the keyboard up, or while recording, no
-  longer blocks the app (`RecordingMenuUITests`).
+  longer blocks the app (`RecordingMenuUITests`). Root cause of the
+  permanent iPhone freeze: a `.toolbar(placement: .keyboard)` button goes
+  into an endless layout cycle on iOS 27. Removed from the notebook-name
+  field and the PDF page picker; do not add one back.
+- Recording: transcription is on-device only; a failed transcription
+  keeps the audio; recognition that keeps failing stops and says so;
+  recording errors are shown (they never were on iPhone and iPad).
 - iPad Settings: privacy policy and keyboard shortcuts were dead links
   (`SettingsUITests`).
 - Mac: duplicate View menu and Settings item removed.

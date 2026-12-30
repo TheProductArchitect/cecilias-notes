@@ -224,6 +224,7 @@ When touching any of: `CeciliasNotesFile`, `CeciliasNotesParser`,
 
 | Date | Change |
 |---|---|
+| 2026-12-30 | MCP server 3.0.0: speaks MCP 2026-07-28 and older revisions, tool titles and safety hints, structured output, paging, Markdown reads, notebook resources, prompts. Needs Node 20+. No change to files or write semantics. |
 | 2026-12-29 | Data-loss fix: `append` with a matching base and a repeated `create` now merge (they replaced, erasing ink). Merges leave local metadata alone. Imported files are recorded and removed from the Inbox. Millisecond timestamps parse. MCP server 2.3.0 merges queued Inbox pages into reads and appends, and drops queued writes on delete. |
 | 2026-07-03 | Doc created. Import pipeline serialized FIFO (out-of-order clobber fix). Documented blank-template rule, merge-by-default strategy, mirror guarantees, V6 text-layer limitation. |
 | 2026-07-07 | Hardening: parser rejects `.inkbook` files over 32 MB (`CeciliasNotesParser.maxFileBytes`) before reading them into memory; the same cap applies to multipeer file payloads and quiz MCP responses. Multipeer pairing window now closes after 5 wrong-code hellos (brute-force guard). No schema or write-semantics changes. |

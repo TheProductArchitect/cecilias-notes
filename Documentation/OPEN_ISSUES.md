@@ -78,6 +78,10 @@ item.
     — the dictation state machine depends on it being set
     synchronously.
 
+  - 2026-12-30: scroll-to-page requests in
+    `ContinuousCanvasView.updateUIView` run on the next runloop; they
+    published the current page during the update.
+
 **Why still open.** Above two fixes account for the deferrable
 publish sites we can identify by inspection. Any remaining
 warnings need device call-stacks to pin (the synchronous binding
@@ -167,6 +171,11 @@ runs in that window found two real defects, both fixed:
    on a deleted SwiftData model traps. `purgeDuplicateRows` now
    posts every element-overlay refresh notification whenever it
    actually deletes rows.
+
+**Third candidate (2026-12-30).** The speech callbacks could resume the
+same continuation twice (a final result followed by a daemon error),
+which traps. Now once-only (`SpeechResultOnce`). Not proven to be the
+reported crash.
 
 **To confirm the true frame.** On the iPad: Settings → Privacy &
 Security → Analytics & Improvements → Analytics Data → search
