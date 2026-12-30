@@ -88,6 +88,11 @@ struct EditorToolbarView: View {
             : Color.white.opacity(alpha)
     }
 
+    /// iPhone and narrow split view. The full row needs about 450 pt; when
+    /// it didn't fit it widened the whole editor past the screen edge.
+    @Environment(\.horizontalSizeClass) private var hSizeClass
+    private var isCompact: Bool { hSizeClass == .compact }
+
     var body: some View {
         // Two-layer composition: the cover-tone background and ghost
         // letter live behind a row of interactive content. The
@@ -98,7 +103,7 @@ struct EditorToolbarView: View {
             identityCluster
             Spacer(minLength: CeciliasNotes.Spacing.md)
             actionCluster
-            metaCluster
+            if !isCompact { metaCluster }
             SaveStatusIndicator(status: viewModel.saveStatus)
                 .padding(.leading, CeciliasNotes.Spacing.sm)
             // Step 10: sync state badge — sits beside the
@@ -157,7 +162,7 @@ struct EditorToolbarView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(recessive(0.4))
-                if !subjectName.isEmpty {
+                if !subjectName.isEmpty && !isCompact {
                     Text(subjectName)
                         .font(.system(size: 9.5, weight: .regular))
                         .tracking(0.08)
@@ -283,8 +288,10 @@ struct EditorToolbarView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 13, weight: .regular))
-                    Text("share")
-                        .font(.system(size: 11, weight: .medium))
+                    if !isCompact {
+                        Text("share")
+                            .font(.system(size: 11, weight: .medium))
+                    }
                 }
                 .foregroundStyle(recessive(0.55))
                 .padding(.horizontal, 8)

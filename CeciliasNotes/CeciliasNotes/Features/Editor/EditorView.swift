@@ -333,6 +333,7 @@ struct EditorView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                         Spacer()
                     }
+                    .frame(width: proxy.size.width, alignment: .leading)
                     .ignoresSafeArea(edges: .top)
                     .opacity(viewModel.isFocusMode ? 0 : 1)
                     .allowsHitTesting(!viewModel.isFocusMode)
@@ -391,6 +392,7 @@ struct EditorView: View {
                             .padding(.top, proxy.safeAreaInsets.top + 56) // below toolbar (matches EditorToolbarView.toolbarHeight)
                         Spacer()
                     }
+                    .frame(width: proxy.size.width)
                     .zIndex(74)
                 }
 
