@@ -104,12 +104,13 @@ struct MacDocExportStrokeBlock: View {
               !data.isEmpty,
               let drawing = try? PKDrawing(data: data),
               !drawing.bounds.isEmpty else { return nil }
-        return drawing.image(from: drawing.bounds, scale: 2)
+        return drawing.image(from: drawing.bounds, scale: 2, onDarkPaper: theme.interfaceStyle == .dark)
     }
 }
 
 struct MacDocExportLegacyStrokeBlock: View {
     let page: Page
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var storage: StorageService
 
     var body: some View {
@@ -125,6 +126,6 @@ struct MacDocExportLegacyStrokeBlock: View {
         guard let data = storage.strokeData(for: page),
               let drawing = try? PKDrawing(data: data),
               !drawing.bounds.isEmpty else { return nil }
-        return drawing.image(from: drawing.bounds, scale: 2)
+        return drawing.image(from: drawing.bounds, scale: 2, onDarkPaper: theme.interfaceStyle == .dark)
     }
 }

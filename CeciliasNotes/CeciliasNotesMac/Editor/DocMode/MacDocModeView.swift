@@ -449,7 +449,8 @@ private struct MacDocStrokeBlock: View {
               !data.isEmpty else { return nil }
         return MacStrokeThumbnailCache.image(
             cacheKey: element.id.uuidString,
-            strokeData: data
+            strokeData: data,
+            onDarkPaper: theme.interfaceStyle == .dark
         )
     }
 }
@@ -481,7 +482,8 @@ private struct MacDocLegacyStrokeBlock: View {
               !data.isEmpty else { return nil }
         return MacStrokeThumbnailCache.image(
             cacheKey: "legacy-\(page.id.uuidString)",
-            strokeData: data
+            strokeData: data,
+            onDarkPaper: theme.interfaceStyle == .dark
         )
     }
 }

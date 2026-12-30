@@ -549,12 +549,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
         struct PageHostState {
             let pageId: UUID
             var frame: CGRect              // in contentView coords
-            let renderer: PageRenderer     // always mounted (paper bg)
-            /// SwiftUI `TemplatePatternView` mounted inside the
-            /// renderer to paint the page's template pattern. Kept as
-            /// a strong ref alongside the renderer so the controller
-            /// outlives `mountCanvas` / `unmountCanvas` cycles.
-            var templateHost: UIHostingController<TemplatePatternView>
+            let renderer: PageRenderer     // always mounted (paper + template)
             /// OPEN_ISSUES #1 — every interactive per-page overlay
             /// (stroke seed, legacy text-block, image, PDF page,
             /// highlight, audio, sticky note, V6 text element,
@@ -571,7 +566,6 @@ struct ContinuousCanvasView: UIViewRepresentable {
             /// (nine overlay types in one SwiftUI tree) — deferring it
             /// keeps editor open + scroll from mounting every page at once.
             var overlaysHost: UIHostingController<PageOverlaysContainer>?
-            var template: PageTemplate
             var canvasView: PKCanvasView?  // lazy-mounted when in warm band
             var saveTask: Task<Void, Never>?
             var strokeDecodeTask: Task<Void, Never>?
@@ -941,7 +935,6 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 host.saveTask?.cancel()
                 host.strokeDecodeTask?.cancel()
                 host.canvasView?.removeFromSuperview()
-                host.templateHost.detachFromParentVC()
                 host.overlaysHost?.detachFromParentVC()
                 host.renderer.removeFromSuperview()
             }
@@ -1125,24 +1118,8 @@ struct ContinuousCanvasView: UIViewRepresentable {
         ) {
             guard let contentView else { return }
             let baseSize = page.pageSize.pointSize
-            let renderer = PageRenderer(pageSize: page.pageSize)
+            let renderer = PageRenderer(pageSize: page.pageSize, template: page.backgroundTemplate)
             renderer.frame = frame
-
-                let templateHost: UIHostingController<TemplatePatternView> = NoSystemUndoHostingController(
-                    rootView: TemplatePatternView(template: page.backgroundTemplate)
-                )
-                templateHost.view.backgroundColor = .clear
-                templateHost.view.isUserInteractionEnabled = false
-                templateHost.view.isHidden = false
-                templateHost.view.translatesAutoresizingMaskIntoConstraints = false
-                renderer.addSubview(templateHost.view)
-                NSLayoutConstraint.activate([
-                    templateHost.view.topAnchor.constraint(equalTo: renderer.topAnchor),
-                    templateHost.view.leadingAnchor.constraint(equalTo: renderer.leadingAnchor),
-                    templateHost.view.trailingAnchor.constraint(equalTo: renderer.trailingAnchor),
-                    templateHost.view.bottomAnchor.constraint(equalTo: renderer.bottomAnchor),
-                ])
-                templateHost.attachAsChild(of: renderer)
 
                 let pageCS = PageCoordinateSpace(baseSize: baseSize)
 
@@ -1161,9 +1138,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 pageId:       page.id,
                 frame:        frame,
                 renderer:     renderer,
-                templateHost: templateHost,
-                overlaysHost: overlaysHost,
-                template:     page.backgroundTemplate
+                overlaysHost: overlaysHost
             ))
         }
 
@@ -1260,11 +1235,10 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 }
                 hosts[i].saveTask?.cancel()
                 hosts[i].canvasView?.removeFromSuperview()
-                // Detach the four overlay hosting controllers from
-                // their parent view controller before the renderer is
+                // Detach the overlay hosting controller from its
+                // parent view controller before the renderer is
                 // removed — otherwise the VC graph holds dangling
                 // children whose `.view` no longer has a window.
-                hosts[i].templateHost.detachFromParentVC()
                 hosts[i].overlaysHost?.detachFromParentVC()
                 hosts[i].renderer.removeFromSuperview()
             }
@@ -1280,16 +1254,11 @@ struct ContinuousCanvasView: UIViewRepresentable {
             var needsLayoutRebuild = false
             for i in hosts.indices {
                 guard let page = page(for: hosts[i].pageId) else { continue }
-                let templateChanged = hosts[i].template != page.backgroundTemplate
                 let pageSizeChanged = hosts[i].renderer.pageSize != page.pageSize
                 if pageSizeChanged {
                     hosts[i].renderer.update(pageSize: page.pageSize)
                 }
-                if templateChanged {
-                    hosts[i].template = page.backgroundTemplate
-                    hosts[i].templateHost.rootView =
-                        TemplatePatternView(template: page.backgroundTemplate)
-                }
+                hosts[i].renderer.template = page.backgroundTemplate
                 if pageSizeChanged {
                     needsLayoutRebuild = true
                 }

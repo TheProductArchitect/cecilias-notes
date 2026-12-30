@@ -1,12 +1,8 @@
+import SwiftUI
 import UIKit
 
-/// Draws the page paper colour and casts the page-boundary shadow.
-/// Template patterns (lined / grid / dot grid / cornell / etc.) are
-/// painted by a SwiftUI `TemplatePatternView` mounted directly above
-/// this view in the canvas hierarchy — see
-/// `ContinuousCanvasView.mountCanvas(...)`. PageRenderer only owns the
-/// background paint so the SwiftUI Canvas can stay theme-agnostic and
-/// reuse the same code for thumbnails.
+/// Draws the page paper colour, the template pattern (lined, grid, dots,
+/// cornell, etc.) and the page-boundary shadow.
 ///
 /// Step 5.5: stripped of every PDF / highlight code path. PDF page
 /// content renders via `PDFPageElementsOverlayView` (Step 4.5) and
@@ -23,6 +19,9 @@ final class PageRenderer: UIView {
 
     // MARK: Configuration
     private(set) var pageSize: PageSize
+    var template: PageTemplate {
+        didSet { if template != oldValue { setNeedsDisplay() } }
+    }
 
     /// Pin the paper colour to its light-mode value regardless of the
     /// trait collection. Used by the customise panel's template
@@ -34,8 +33,9 @@ final class PageRenderer: UIView {
 
     // MARK: Init
 
-    init(pageSize: PageSize) {
+    init(pageSize: PageSize, template: PageTemplate = .blank) {
         self.pageSize  = pageSize
+        self.template  = template
         super.init(frame: CGRect(origin: .zero, size: pageSize.pointSize))
         configureLayer()
         contentMode  = .redraw
@@ -93,6 +93,25 @@ final class PageRenderer: UIView {
         let paper  = isDark ? UIColor(hex: "#1C1C1A") : UIColor(hex: "#FAFAF8")
         ctx.setFillColor(paper.cgColor)
         ctx.fill(self.bounds)
+        TemplatePatternView(template: template)
+            .draw(CGContextPen(context: ctx), size: bounds.size)
     }
 
+}
+
+private struct CGContextPen: TemplatePen {
+    let context: CGContext
+
+    func stroke(_ path: Path, color: Color, lineWidth: CGFloat) {
+        context.addPath(path.cgPath)
+        context.setStrokeColor(UIColor(color).cgColor)
+        context.setLineWidth(lineWidth)
+        context.strokePath()
+    }
+
+    func fill(_ path: Path, color: Color) {
+        context.addPath(path.cgPath)
+        context.setFillColor(UIColor(color).cgColor)
+        context.fillPath()
+    }
 }

@@ -172,7 +172,7 @@ struct MacDocBlock: View {
               !data.isEmpty,
               let drawing = try? PKDrawing(data: data),
               !drawing.bounds.isEmpty else { return nil }
-        return drawing.image(from: drawing.bounds, scale: 2)
+        return drawing.image(from: drawing.bounds, scale: 2, onDarkPaper: theme.interfaceStyle == .dark)
     }
 
     private var inkPlaceholder: some View {

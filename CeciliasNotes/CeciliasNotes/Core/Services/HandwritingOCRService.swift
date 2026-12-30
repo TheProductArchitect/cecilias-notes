@@ -57,7 +57,7 @@ enum HandwritingOCRService {
 
         return await withCheckedContinuation { (cont: CheckedContinuation<Output, Never>) in
             DispatchQueue.global(qos: .utility).async {
-                let uiImage = drawing.image(from: imageRect, scale: scale)
+                let uiImage = drawing.image(from: imageRect, scale: scale, onDarkPaper: false)
                 guard let cg = PlatformImageFactory.cgImage(from: uiImage) else {
                     cont.resume(returning: Output(lines: [], joined: ""))
                     return
