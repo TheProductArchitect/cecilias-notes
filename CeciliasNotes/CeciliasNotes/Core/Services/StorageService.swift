@@ -161,7 +161,7 @@ final class StorageService: ObservableObject {
         guard !defaults.bool(forKey: Self.pageCountBackfillKey) else { return }
 
         let descriptor = FetchDescriptor<Notebook>(
-            predicate: #Predicate { $0.isDeleted == false }
+            predicate: #Predicate { $0.isDeleted == false && $0.deletedAt == nil }
         )
         guard let notebooks = try? context.fetch(descriptor) else {
             return  // try again next launch
@@ -544,7 +544,7 @@ extension StorageService {
         // rather than thrashing under SwiftData's unstable secondary
         // sort.
         let descriptor = FetchDescriptor<Subject>(
-            predicate: #Predicate { $0.isDeleted == false },
+            predicate: #Predicate { $0.isDeleted == false && $0.deletedAt == nil },
             sortBy: [
                 SortDescriptor(\.sortOrder),
                 SortDescriptor(\.createdAt),
@@ -618,7 +618,7 @@ extension StorageService {
     /// capture and subject-delete reassignment.
     func unfiledSubjectId() throws -> UUID {
         let descriptor = FetchDescriptor<Subject>(
-            predicate: #Predicate { $0.isDeleted == false }
+            predicate: #Predicate { $0.isDeleted == false && $0.deletedAt == nil }
         )
         let subjects = try context.fetch(descriptor)
         if let unfiled = subjects.first(where: { $0.name.lowercased() == "unfiled" }) {
@@ -769,7 +769,7 @@ extension StorageService {
     /// All non-deleted folders inside `subjectId`. Sorted by sortOrder, then name.
     func fetchFolders(in subjectId: UUID) -> [Folder] {
         let descriptor = FetchDescriptor<Folder>(
-            predicate: #Predicate { $0.parentSubjectId == subjectId && $0.isDeleted == false },
+            predicate: #Predicate { $0.parentSubjectId == subjectId && $0.isDeleted == false && $0.deletedAt == nil },
             sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.name)]
         )
         return (try? context.fetch(descriptor)) ?? []
@@ -779,7 +779,7 @@ extension StorageService {
     /// subject filter is active ("All Notes" view).
     func fetchAllFolders() -> [Folder] {
         let descriptor = FetchDescriptor<Folder>(
-            predicate: #Predicate { $0.isDeleted == false },
+            predicate: #Predicate { $0.isDeleted == false && $0.deletedAt == nil },
             sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.name)]
         )
         return (try? context.fetch(descriptor)) ?? []
@@ -849,7 +849,7 @@ extension StorageService {
     /// Direct child folders of `parentId` (one level only).
     func fetchSubfolders(of parentId: UUID) -> [Folder] {
         let descriptor = FetchDescriptor<Folder>(
-            predicate: #Predicate { $0.parentFolderId == parentId && $0.isDeleted == false },
+            predicate: #Predicate { $0.parentFolderId == parentId && $0.isDeleted == false && $0.deletedAt == nil },
             sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.name)]
         )
         return (try? context.fetch(descriptor)) ?? []
@@ -899,7 +899,7 @@ extension StorageService {
     func fetchNotebooks(inFolder folderId: UUID) -> [Notebook] {
         let descriptor = FetchDescriptor<Notebook>(
             predicate: #Predicate {
-                $0.folderId == folderId && $0.isDeleted == false
+                $0.folderId == folderId && $0.isDeleted == false && $0.deletedAt == nil
             },
             sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.updatedAt, order: .reverse)]
         )
@@ -912,7 +912,7 @@ extension StorageService {
             predicate: #Predicate {
                 $0.subjectId == subjectId
                     && $0.folderId == nil
-                    && $0.isDeleted == false
+                    && $0.isDeleted == false && $0.deletedAt == nil
             },
             sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.updatedAt, order: .reverse)]
         )
@@ -970,7 +970,7 @@ extension StorageService {
         // this row.
         do {
             let subjectId = resolvedSubjectId
-            let pred = #Predicate<Subject> { $0.id == subjectId && $0.isDeleted == false }
+            let pred = #Predicate<Subject> { $0.id == subjectId && $0.isDeleted == false && $0.deletedAt == nil }
             if let subject = (try? context.fetch(FetchDescriptor(predicate: pred)))?.first {
                 let assigned = CoverToneAssigner.tone(in: subject)
                 CoverToneStore.setTone(assigned, for: notebook.id)
@@ -1011,11 +1011,11 @@ extension StorageService {
         let descriptor: FetchDescriptor<Notebook>
         if let subjectId {
             descriptor = FetchDescriptor(
-                predicate: #Predicate { $0.subjectId == subjectId && $0.isDeleted == false }
+                predicate: #Predicate { $0.subjectId == subjectId && $0.isDeleted == false && $0.deletedAt == nil }
             )
         } else {
             descriptor = FetchDescriptor(
-                predicate: #Predicate { $0.subjectId == nil && $0.isDeleted == false }
+                predicate: #Predicate { $0.subjectId == nil && $0.isDeleted == false && $0.deletedAt == nil }
             )
         }
         let notebooks = (try? context.fetch(descriptor)) ?? []
@@ -1037,7 +1037,7 @@ extension StorageService {
 
     func fetchPinnedNotebooks() -> [Notebook] {
         var descriptor = FetchDescriptor<Notebook>(
-            predicate: #Predicate { $0.isPinned == true && $0.isDeleted == false },
+            predicate: #Predicate { $0.isPinned == true && $0.isDeleted == false && $0.deletedAt == nil },
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
         // Cap the fetch — the library sidebar surfaces a small
@@ -1067,7 +1067,7 @@ extension StorageService {
         // refresh time at 1000-notebook scale.
         let idSet = Set(recentIds)
         let descriptor = FetchDescriptor<Notebook>(
-            predicate: #Predicate { !$0.isDeleted && idSet.contains($0.id) }
+            predicate: #Predicate { !$0.isDeleted && $0.deletedAt == nil && idSet.contains($0.id) }
         )
         let matched = (try? context.fetch(descriptor)) ?? []
         let byId = Dictionary(
@@ -1110,7 +1110,7 @@ extension StorageService {
     func retemplateEmptyPages(in notebook: Notebook, to template: PageTemplate) -> Int {
         let notebookId = notebook.id
         let pageDesc = FetchDescriptor<Page>(
-            predicate: #Predicate { $0.notebookId == notebookId && $0.isDeleted == false }
+            predicate: #Predicate { $0.notebookId == notebookId && $0.isDeleted == false && $0.deletedAt == nil }
         )
         guard let pages = try? context.fetch(pageDesc) else { return 0 }
         var changed = 0
@@ -1189,7 +1189,7 @@ extension StorageService {
 
         // Add to new subject relationship
         if let subjectId {
-            let pred = #Predicate<Subject> { $0.id == subjectId && $0.isDeleted == false }
+            let pred = #Predicate<Subject> { $0.id == subjectId && $0.isDeleted == false && $0.deletedAt == nil }
             if let new = (try? context.fetch(FetchDescriptor(predicate: pred)))?.first {
                 notebook.subject = new
                 new.notebooks = (new.notebooks ?? []) + [notebook]
@@ -1239,7 +1239,7 @@ extension StorageService {
         context.insert(copy)
 
         if let subjectId = notebook.subjectId {
-            let pred = #Predicate<Subject> { $0.id == subjectId && $0.isDeleted == false }
+            let pred = #Predicate<Subject> { $0.id == subjectId && $0.isDeleted == false && $0.deletedAt == nil }
             if let subject = (try? context.fetch(FetchDescriptor(predicate: pred)))?.first {
                 copy.subject = subject
                 subject.notebooks = (subject.notebooks ?? []) + [copy]
@@ -1379,7 +1379,7 @@ extension StorageService {
         // change upstream — the editor re-diffs its page hosts on any
         // id-order change.
         let descriptor = FetchDescriptor<Page>(
-            predicate: #Predicate { $0.notebookId == id && $0.isDeleted == false },
+            predicate: #Predicate { $0.notebookId == id && $0.isDeleted == false && $0.deletedAt == nil },
             sortBy: [
                 SortDescriptor(\.pageNumber),
                 SortDescriptor(\.createdAt),
@@ -1693,7 +1693,7 @@ extension StorageService {
         page.updatedAt  = Date()
 
         // Renumber subsequent pages
-        let pred        = #Predicate<Page> { $0.notebookId == notebookId && $0.isDeleted == false }
+        let pred        = #Predicate<Page> { $0.notebookId == notebookId && $0.isDeleted == false && $0.deletedAt == nil }
         let remaining   = ((try? context.fetch(FetchDescriptor(predicate: pred, sortBy: [SortDescriptor(\.pageNumber)]))) ?? [])
             .filter { $0.pageNumber > deletedNum }
         for p in remaining {
@@ -1807,7 +1807,7 @@ extension StorageService {
     // MARK: Private
 
     private func notebookById(_ id: UUID) -> Notebook? {
-        let pred = #Predicate<Notebook> { $0.id == id && $0.isDeleted == false }
+        let pred = #Predicate<Notebook> { $0.id == id && $0.isDeleted == false && $0.deletedAt == nil }
         return (try? context.fetch(FetchDescriptor(predicate: pred)))?.first
     }
 }
@@ -2019,7 +2019,7 @@ extension StorageService {
 
         // Build pageId → notebookId map
         let allPages = (try? context.fetch(
-            FetchDescriptor<Page>(predicate: #Predicate { $0.isDeleted == false })
+            FetchDescriptor<Page>(predicate: #Predicate { $0.isDeleted == false && $0.deletedAt == nil })
         )) ?? []
         let pageToNotebook: [UUID: UUID] = Dictionary(
             allPages.map { ($0.id, $0.notebookId) },
@@ -2220,7 +2220,7 @@ extension StorageService {
 
     func notebookCount() -> Int {
         let descriptor = FetchDescriptor<Notebook>(
-            predicate: #Predicate { $0.isDeleted == false }
+            predicate: #Predicate { $0.isDeleted == false && $0.deletedAt == nil }
         )
         return (try? context.fetchCount(descriptor)) ?? 0
     }

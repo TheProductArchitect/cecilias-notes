@@ -30,7 +30,7 @@ enum QuizSourceCollector {
             guard let subjectID = scope.subjectID else { return [] }
             let descriptor = FetchDescriptor<Notebook>(
                 predicate: #Predicate<Notebook> {
-                    $0.subjectId == subjectID && $0.isDeleted == false
+                    $0.subjectId == subjectID && $0.isDeleted == false && $0.deletedAt == nil
                 }
             )
             return ((try? context.fetch(descriptor)) ?? []).map(\.id)
@@ -137,7 +137,7 @@ enum QuizSourceCollector {
 
     private static func fetchNotebook(id: UUID, context: ModelContext) -> Notebook? {
         var descriptor = FetchDescriptor<Notebook>(
-            predicate: #Predicate<Notebook> { $0.id == id && $0.isDeleted == false }
+            predicate: #Predicate<Notebook> { $0.id == id && $0.isDeleted == false && $0.deletedAt == nil }
         )
         descriptor.fetchLimit = 1
         return (try? context.fetch(descriptor))?.first
@@ -148,7 +148,7 @@ enum QuizSourceCollector {
         // the notebook's live pages, then each page's blocks.
         let pageDescriptor = FetchDescriptor<Page>(
             predicate: #Predicate<Page> {
-                $0.notebookId == notebookID && $0.isDeleted == false
+                $0.notebookId == notebookID && $0.isDeleted == false && $0.deletedAt == nil
             }
         )
         let pages = (try? context.fetch(pageDescriptor)) ?? []

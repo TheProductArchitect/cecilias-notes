@@ -97,7 +97,7 @@ final class CeciliasNotesExporter {
                 let context = ModelContext(container)
                 for notebookId in notebookIds {
                     let descriptor = FetchDescriptor<Notebook>(
-                        predicate: #Predicate { $0.id == notebookId && $0.isDeleted == false }
+                        predicate: #Predicate { $0.id == notebookId && $0.isDeleted == false && $0.deletedAt == nil }
                     )
                     guard let notebook = (try? context.fetch(descriptor))?.first else { continue }
                     let file = buildFile(for: notebook, context: context)
@@ -256,7 +256,7 @@ final class CeciliasNotesExporter {
         let notebookId = notebook.id
         let pageDescriptor = FetchDescriptor<Page>(
             predicate: #Predicate<Page> {
-                $0.notebookId == notebookId && $0.isDeleted == false
+                $0.notebookId == notebookId && $0.isDeleted == false && $0.deletedAt == nil
             },
             sortBy: [
                 SortDescriptor(\.pageNumber),

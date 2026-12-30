@@ -49,7 +49,7 @@ struct MacEditorView: View {
         let notebookID = notebook.id
         _pages = Query(
             filter: #Predicate<Page> { page in
-                page.notebookId == notebookID && !page.isDeleted
+                page.notebookId == notebookID && !page.isDeleted && page.deletedAt == nil
             },
             sort: \Page.pageNumber
         )

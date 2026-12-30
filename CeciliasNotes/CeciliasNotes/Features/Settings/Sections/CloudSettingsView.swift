@@ -40,7 +40,7 @@ struct CloudSettingsView: View {
     /// "0 KB used" was misleading (CloudKit usage is not exposed
     /// by any public API, so the previous label was reading a
     /// nearly-always-empty ubiquity path).
-    @Query(filter: #Predicate<Notebook> { $0.isDeleted == false })
+    @Query(filter: #Predicate<Notebook> { $0.isDeleted == false && $0.deletedAt == nil })
     private var notebooksForCount: [Notebook]
 
     @Environment(\.theme) private var theme

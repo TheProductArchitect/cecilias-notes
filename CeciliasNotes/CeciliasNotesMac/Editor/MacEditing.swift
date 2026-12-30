@@ -38,7 +38,7 @@ enum MacElementEditing {
     private static func touchNotebook(for element: PageElement, context: ModelContext) {
         let notebookId = element.notebookId
         var descriptor = FetchDescriptor<Notebook>(
-            predicate: #Predicate { $0.id == notebookId && !$0.isDeleted }
+            predicate: #Predicate { $0.id == notebookId && !$0.isDeleted && $0.deletedAt == nil }
         )
         descriptor.fetchLimit = 1
         if let notebook = try? context.fetch(descriptor).first {

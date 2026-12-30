@@ -25,7 +25,7 @@ struct AllSubjectsView: View {
     // revive `isDeleted = false` while leaving `deletedAt` stamped
     // — either flag is enough to consider the row gone.
     @Query(
-        filter: #Predicate<Subject> { $0.isDeleted == false },
+        filter: #Predicate<Subject> { $0.deletedAt == nil },
         sort: [SortDescriptor(\Subject.sortOrder)]
     )
     private var subjects: [Subject]

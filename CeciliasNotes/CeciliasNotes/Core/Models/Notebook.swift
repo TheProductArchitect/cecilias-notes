@@ -131,6 +131,10 @@ final class Notebook {
     var updatedAt: Date = Date()
 
     // MARK: Soft delete
+    /// Never trust this alone: Core Data has its own `isDeleted`, which
+    /// shadows it, so it reads `false` again once a delete is saved.
+    /// Live queries must also check `deletedAt == nil`. (Renaming it
+    /// would change the CloudKit field and break older versions.)
     var isDeleted: Bool = false
     var deletedAt: Date?
 

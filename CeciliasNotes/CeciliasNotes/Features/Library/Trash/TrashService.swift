@@ -223,7 +223,7 @@ final class TrashService {
         let notebookId = page.notebookId
         let pageId = page.id
         let live = (try? context.fetch(FetchDescriptor<Page>(
-            predicate: #Predicate { $0.notebookId == notebookId && $0.isDeleted == false && $0.id != pageId }
+            predicate: #Predicate { $0.notebookId == notebookId && $0.isDeleted == false && $0.deletedAt == nil && $0.id != pageId }
         ))) ?? []
         let target = min(max(page.pageNumber, 1), live.count + 1)
         for p in live where p.pageNumber >= target {

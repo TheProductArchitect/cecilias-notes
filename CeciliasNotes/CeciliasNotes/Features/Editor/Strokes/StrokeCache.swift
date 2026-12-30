@@ -163,7 +163,7 @@ final class StrokeCache {
         let decoded: [(UUID, PKDrawing)] = await Task.detached(priority: .utility) {
             let context = ModelContext(container)
             let descriptor = FetchDescriptor<Page>(
-                predicate: #Predicate<Page> { $0.notebookId == notebookId && $0.isDeleted == false },
+                predicate: #Predicate<Page> { $0.notebookId == notebookId && $0.isDeleted == false && $0.deletedAt == nil },
                 sortBy: [SortDescriptor(\.pageNumber)]
             )
             guard let pages = try? context.fetch(descriptor) else { return [] }
@@ -186,13 +186,13 @@ final class StrokeCache {
         let payload: (UUID, PKDrawing)? = await Task.detached(priority: .utility) {
             let context = ModelContext(container)
             let nbDesc = FetchDescriptor<Notebook>(
-                predicate: #Predicate<Notebook> { $0.subjectId == subjectId && $0.isDeleted == false },
+                predicate: #Predicate<Notebook> { $0.subjectId == subjectId && $0.isDeleted == false && $0.deletedAt == nil },
                 sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
             )
             guard let topNotebook = (try? context.fetch(nbDesc))?.first else { return nil }
             let nbId = topNotebook.id
             let pageDesc = FetchDescriptor<Page>(
-                predicate: #Predicate<Page> { $0.notebookId == nbId && $0.isDeleted == false },
+                predicate: #Predicate<Page> { $0.notebookId == nbId && $0.isDeleted == false && $0.deletedAt == nil },
                 sortBy: [SortDescriptor(\.pageNumber)]
             )
             guard let firstPage = (try? context.fetch(pageDesc))?.first,

@@ -740,7 +740,7 @@ final class EditorViewModel: ObservableObject {
             .sink { [weak self, notebookId = notebook.id] _ in
                 guard let self else { return }
                 let descriptor = FetchDescriptor<Notebook>(
-                    predicate: #Predicate { $0.id == notebookId && $0.isDeleted == false }
+                    predicate: #Predicate { $0.id == notebookId && $0.isDeleted == false && $0.deletedAt == nil }
                 )
                 // Fetch failure ≠ deletion — treat as alive.
                 let alive = ((try? self.storage.context.fetchCount(descriptor)) ?? 1) > 0

@@ -425,7 +425,7 @@ final class CeciliasNotesImporter {
 
         let lower = name.lowercased()
         let descriptor = FetchDescriptor<Subject>(
-            predicate: #Predicate { $0.isDeleted == false }
+            predicate: #Predicate { $0.isDeleted == false && $0.deletedAt == nil }
         )
         let all = (try? context.fetch(descriptor)) ?? []
         if let match = all.first(where: { $0.name.lowercased() == lower }) {

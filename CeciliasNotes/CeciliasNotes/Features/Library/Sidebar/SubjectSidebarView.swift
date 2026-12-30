@@ -448,7 +448,7 @@ private struct AllNotesListRow: View {
     let countColor: Color
     @Environment(\.theme) private var theme
 
-    @Query(filter: #Predicate<Notebook> { $0.isDeleted == false })
+    @Query(filter: #Predicate<Notebook> { $0.isDeleted == false && $0.deletedAt == nil })
     private var notebooks: [Notebook]
 
     private var isSelected: Bool {
@@ -523,7 +523,7 @@ private struct SubjectListRow: View {
         let subjectId = subject.id
         _notebooks = Query(
             filter: #Predicate<Notebook> { notebook in
-                notebook.subjectId == subjectId && notebook.isDeleted == false
+                notebook.subjectId == subjectId && notebook.isDeleted == false && notebook.deletedAt == nil
             }
         )
     }
@@ -904,7 +904,7 @@ private struct AllSubjectsListRow: View {
     let countColor: Color
     @Environment(\.theme) private var theme
 
-    @Query(filter: #Predicate<Subject> { $0.isDeleted == false })
+    @Query(filter: #Predicate<Subject> { $0.isDeleted == false && $0.deletedAt == nil })
     private var subjects: [Subject]
 
     private var isSelected: Bool {

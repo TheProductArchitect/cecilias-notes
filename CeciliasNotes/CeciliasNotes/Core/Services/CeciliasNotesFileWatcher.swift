@@ -280,7 +280,7 @@ final class CeciliasNotesFileWatcher {
             await MainActor.run {
                 let context = StorageService.shared.context
                 let descriptor = FetchDescriptor<Notebook>(
-                    predicate: #Predicate { $0.id == nbId && $0.isDeleted == false }
+                    predicate: #Predicate { $0.id == nbId && $0.isDeleted == false && $0.deletedAt == nil }
                 )
                 if let notebook = (try? context.fetch(descriptor))?.first {
                     try? StorageService.shared.deleteNotebook(notebook)

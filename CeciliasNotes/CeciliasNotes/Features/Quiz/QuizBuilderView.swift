@@ -9,9 +9,9 @@ struct QuizBuilderView: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    @Query(filter: #Predicate<Notebook> { $0.isDeleted == false }, sort: \Notebook.updatedAt, order: .reverse)
+    @Query(filter: #Predicate<Notebook> { $0.isDeleted == false && $0.deletedAt == nil }, sort: \Notebook.updatedAt, order: .reverse)
     private var notebooks: [Notebook]
-    @Query(filter: #Predicate<Subject> { $0.isDeleted == false }, sort: \Subject.name)
+    @Query(filter: #Predicate<Subject> { $0.isDeleted == false && $0.deletedAt == nil }, sort: \Subject.name)
     private var subjects: [Subject]
 
     // Step

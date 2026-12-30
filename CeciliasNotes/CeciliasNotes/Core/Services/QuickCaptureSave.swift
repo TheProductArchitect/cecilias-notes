@@ -89,7 +89,7 @@ enum QuickCaptureSave {
 
     private static func unfiledSubjectId(context: ModelContext) -> UUID? {
         let descriptor = FetchDescriptor<Subject>(
-            predicate: #Predicate { $0.isDeleted == false }
+            predicate: #Predicate { $0.isDeleted == false && $0.deletedAt == nil }
         )
         let subjects = (try? context.fetch(descriptor)) ?? []
         if let unfiled = subjects.first(where: { $0.name.lowercased() == "unfiled" }) {
