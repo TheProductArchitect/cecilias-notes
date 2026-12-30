@@ -403,6 +403,14 @@ final class CrawlUITests: XCTestCase {
         var seen: [String: Int] = [:]
         var hasher = Hasher()
         var picker = false
+        // The word suggestions sit in the keyboard's area but outside its
+        // element; they are the system's, and different on every key press.
+        var keyboard = CGRect.null
+        func findKeyboard(_ s: XCUIElementSnapshot) {
+            if s.elementType == .keyboard { keyboard = s.frame.insetBy(dx: 0, dy: -60) }
+            else { for c in s.children { findKeyboard(c) } }
+        }
+        findKeyboard(snap)
         func walk(_ s: XCUIElementSnapshot) {
             if s.elementType == .keyboard || s.elementType == .statusBar { return }
             if s.identifier.hasPrefix("DOC.") { picker = true; return }
@@ -411,7 +419,8 @@ final class CrawlUITests: XCTestCase {
             hasher.combine(s.isSelected)
             hasher.combine(s.label)
             if interactive.contains(s.elementType), f.width >= 6, f.height >= 6,
-               screen.isEmpty || screen.contains(f.center) {
+               screen.isEmpty || screen.contains(f.center),
+               s.label == "Done" || !keyboard.contains(f.center) {
                 // Decorative images are not controls.
                 if !(s.elementType == .image && s.label.isEmpty && s.identifier.isEmpty),
                    !Self.systemLabels.contains(s.label), !s.identifier.hasPrefix("assistant") {
