@@ -31,7 +31,7 @@ enum FingerDrawingMode: String, CaseIterable, Codable {
     var detailDescription: String {
         switch self {
         case .auto:
-            return "Follows your iPad. If an Apple Pencil is detected, only Pencil draws. Without a Pencil, finger can also draw."
+            return "If an Apple Pencil is detected, only Pencil draws. Without a Pencil, finger can also draw."
         case .always:
             return "Finger always draws. Two-finger pan and pinch still work for navigation."
         case .never:

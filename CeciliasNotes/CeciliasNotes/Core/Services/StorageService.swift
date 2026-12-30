@@ -1336,28 +1336,78 @@ extension StorageService {
         pageSize: PageSize? = nil,
         backgroundTemplate: PageTemplate? = nil
     ) throws -> Page {
+        guard let page = try createPages(
+            1, in: notebook, after: pageNumber,
+            pageSize: pageSize, backgroundTemplate: backgroundTemplate
+        ).first else { throw CocoaError(.coderInvalidValue) }
+        return page
+    }
+
+    /// Insert several pages with one renumbering and one save. Adding
+    /// them one by one re-reads and re-saves the notebook every time,
+    /// which froze the app on long imports.
+    func createPages(
+        _ count: Int,
+        in notebook: Notebook,
+        after pageNumber: Int?,
+        pageSize: PageSize? = nil,
+        backgroundTemplate: PageTemplate? = nil
+    ) throws -> [Page] {
+        guard count > 0 else { return [] }
         let existingPages = fetchPages(in: notebook)
         let insertAfter   = pageNumber ?? existingPages.map(\.pageNumber).max() ?? 0
 
         // Shift pages after insertion point
         for page in existingPages where page.pageNumber > insertAfter {
-            page.pageNumber += 1
+            page.pageNumber += count
             page.updatedAt  = Date()
         }
 
-        let newPage = Page(
-            notebookId: notebook.id,
-            pageNumber: insertAfter + 1,
-            pageSize: pageSize ?? notebook.pageSize,
-            backgroundTemplate: backgroundTemplate ?? notebook.defaultTemplate
-        )
-        newPage.notebook = notebook
-        context.insert(newPage)
-        notebook.pages = (notebook.pages ?? []) + [newPage]
+        let newPages = (1...count).map { offset in
+            let page = Page(
+                notebookId: notebook.id,
+                pageNumber: insertAfter + offset,
+                pageSize: pageSize ?? notebook.pageSize,
+                backgroundTemplate: backgroundTemplate ?? notebook.defaultTemplate
+            )
+            page.notebook = notebook
+            context.insert(page)
+            return page
+        }
+        notebook.pages = (notebook.pages ?? []) + newPages
         notebook.totalPageCount = (notebook.pages ?? []).filter { $0.deletedAt == nil }.count
         notebook.markModified()
         try context.save()
-        return newPage
+        return newPages
+    }
+
+    /// Insert one page per item, after `pageNumber`, in small batches
+    /// that let the app respond in between. `fill` adds each page's
+    /// content.
+    func createPages<Item>(
+        for items: [Item],
+        in notebook: Notebook,
+        after pageNumber: Int,
+        pageSize: PageSize? = nil,
+        backgroundTemplate: PageTemplate? = nil,
+        fill: (Item, Page) -> Void
+    ) async {
+        let pacer = WorkPacer()
+        var anchor = pageNumber
+        var rest = items[...]
+        while !rest.isEmpty, notebook.modelContext != nil {
+            let batch = rest.prefix(8)
+            rest = rest.dropFirst(8)
+            guard let pages = try? createPages(
+                batch.count, in: notebook, after: anchor,
+                pageSize: pageSize, backgroundTemplate: backgroundTemplate
+            ) else { continue }
+            for (item, page) in zip(batch, pages) { fill(item, page) }
+            anchor = pages.last?.pageNumber ?? anchor
+            await pacer.breathe()
+            // Someone may have added a page while we paused.
+            if let last = pages.last, last.modelContext != nil { anchor = last.pageNumber }
+        }
     }
 
     /// Fetch a single page by ID. Used by background services (e.g.

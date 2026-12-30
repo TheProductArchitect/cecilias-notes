@@ -73,20 +73,34 @@ enum PDFDerivedExport {
         outputURL: URL,
         progress: @escaping @Sendable (Double) -> Void,
         context: ModelContext? = nil
-    ) throws -> Int {
+    ) async throws -> Int {
         let context = context ?? StorageService.shared.context
         let outDoc = PDFDocument()
 
         let total = pages.count
         var insertedIndex = 0
+        let pacer = WorkPacer()
+        var sources: [URL: Handoff<PDFDocument>] = [:]
 
         for (i, page) in pages.enumerated() {
-            if let pdfBacking = fullBleedPDF(forPageId: page.id, context: context),
-               let pageCopy = copiedPDFPage(from: pdfBacking) {
-                annotate(
+            try Task.checkCancellation()
+            await pacer.breathe()
+            // Skip a page that sync removed while we paused.
+            guard page.modelContext != nil else { continue }
+            var copy: PDFPage?
+            if let backing = fullBleedPDF(forPageId: page.id, context: context) {
+                let url = backing.pdfFileURL
+                let index = backing.pageIndex
+                if sources[url] == nil { sources[url] = await open(url) }
+                if let source = sources[url] { copy = await copiedPage(index, of: source)?.value }
+                guard page.modelContext != nil else { continue }
+            }
+            if let pageCopy = copy {
+                await annotate(
                     page: page,
                     pdfPage: pageCopy,
-                    context: context
+                    context: context,
+                    pacer: pacer
                 )
                 outDoc.insert(pageCopy, at: insertedIndex)
                 insertedIndex += 1
@@ -102,9 +116,12 @@ enum PDFDerivedExport {
             progress(Double(i + 1) / Double(total))
         }
 
-        guard outDoc.write(to: outputURL) else {
-            throw ExportError.pdfWriteFailed
-        }
+        // Writing draws every annotation, the slowest part of all.
+        let finished = Handoff(outDoc)
+        let written = await Task.detached(priority: .userInitiated) {
+            finished.value.write(to: outputURL)
+        }.value
+        guard written else { throw ExportError.pdfWriteFailed }
         return insertedIndex
     }
 
@@ -114,21 +131,26 @@ enum PDFDerivedExport {
     /// `pageIndex`. PDFKit's page instances are owned by their
     /// document, so we serialise + re-deserialise the page bytes
     /// through `dataRepresentation()` to get a detachable copy.
-    private static func copiedPDFPage(from content: PDFPageContent) -> PDFPage? {
-        let url = content.pdfFileURL
-        guard FileManager.default.fileExists(atPath: url.path),
-              let doc = PDFDocument(url: url),
-              content.pageIndex < doc.pageCount,
-              let original = doc.page(at: content.pageIndex)
-        else { return nil }
-        // `dataRepresentation()` returns the single page as its
-        // own PDF; round-trip it through `PDFDocument` to detach
-        // from the source document's lifetime.
-        guard let data = original.dataRepresentation,
-              let detachedDoc = PDFDocument(data: data),
-              let detachedPage = detachedDoc.page(at: 0)
-        else { return nil }
-        return detachedPage
+    private nonisolated static func copiedPage(
+        _ index: Int, of source: Handoff<PDFDocument>
+    ) async -> Handoff<PDFPage>? {
+        await Task.detached(priority: .userInitiated) {
+            guard index < source.value.pageCount,
+                  let original = source.value.page(at: index),
+                  // `dataRepresentation` returns the single page as its
+                  // own PDF; round-trip it through `PDFDocument` to
+                  // detach from the source document's lifetime.
+                  let data = original.dataRepresentation,
+                  let page = PDFDocument(data: data)?.page(at: 0)
+            else { return nil }
+            return Handoff(page)
+        }.value
+    }
+
+    private nonisolated static func open(_ url: URL) async -> Handoff<PDFDocument>? {
+        await Task.detached(priority: .userInitiated) {
+            PDFDocument(url: url).map { Handoff($0) }
+        }.value
     }
 
     // MARK: - Annotation overlay
@@ -141,15 +163,24 @@ enum PDFDerivedExport {
     private static func annotate(
         page: Page,
         pdfPage: PDFPage,
-        context: ModelContext
-    ) {
+        context: ModelContext,
+        pacer: WorkPacer
+    ) async {
         let bounds = pdfPage.bounds(for: .mediaBox)
         guard bounds.width > 0, bounds.height > 0 else { return }
 
-        attachStrokes(forPage: page, bounds: bounds, on: pdfPage, context: context)
+        await attachStrokes(forPage: page, bounds: bounds, on: pdfPage, context: context)
+        await pacer.breathe()
+        guard page.modelContext != nil else { return }
         attachHighlights(forPage: page, bounds: bounds, on: pdfPage, context: context)
+        await pacer.breathe()
+        guard page.modelContext != nil else { return }
         attachStickies(forPage: page, bounds: bounds, on: pdfPage, context: context)
+        await pacer.breathe()
+        guard page.modelContext != nil else { return }
         attachTextElements(forPage: page, bounds: bounds, on: pdfPage, context: context)
+        await pacer.breathe()
+        guard page.modelContext != nil else { return }
         attachImages(forPage: page, bounds: bounds, on: pdfPage, context: context)
     }
 
@@ -160,13 +191,10 @@ enum PDFDerivedExport {
         bounds: CGRect,
         on pdfPage: PDFPage,
         context: ModelContext
-    ) {
-        guard let data = StorageService.shared.strokeData(for: page),
-              let drawing = try? PKDrawing(data: data) else { return }
-        let strokeImage = drawing.image(
-            from: CGRect(origin: .zero, size: bounds.size),
-            scale: 2.0
-        )
+    ) async {
+        guard let strokeImage = await ExportService.inkImage(
+            for: page, in: CGRect(origin: .zero, size: bounds.size), scale: 2
+        ) else { return }
         let annotation = ImageStampAnnotation(
             bounds: CGRect(origin: .zero, size: bounds.size),
             image:  strokeImage

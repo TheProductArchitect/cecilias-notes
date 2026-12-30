@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import PDFKit
 import SwiftData
 import os
 
@@ -192,10 +193,44 @@ enum MediaStorage {
         }
     }
 
+    /// Copy an imported PDF into storage (or reuse the copy already
+    /// there) and open it. Reading, hashing, writing and opening all
+    /// happen off the main thread: a large file takes seconds.
+    static func storePDF(from source: URL) async -> (id: UUID, document: PDFDocument)? {
+        let known = loadPDFHashIndex()
+        let stored = await Task.detached(priority: .userInitiated) {
+            () -> (hash: String, id: UUID, document: Handoff<PDFDocument>)? in
+            guard let data = try? Data(contentsOf: source, options: .mappedIfSafe) else { return nil }
+            ensureDirectoriesExist()
+            let hash = sha256Hex(of: data)
+            let id: UUID
+            if let existing = known[hash], FileManager.default.fileExists(atPath: url(forPDF: existing).path) {
+                id = existing
+            } else {
+                id = UUID()
+                do {
+                    try data.write(to: url(forPDF: id), options: .atomic)
+                } catch {
+                    logger.error("storePDF failed error=\(error.localizedDescription, privacy: .public)")
+                    return nil
+                }
+            }
+            guard let document = PDFDocument(url: url(forPDF: id)) else { return nil }
+            return (hash, id, Handoff(document))
+        }.value
+        guard let stored else { return nil }
+        var index = loadPDFHashIndex()
+        if index[stored.hash] != stored.id {
+            index[stored.hash] = stored.id
+            savePDFHashIndex(index)
+        }
+        return (stored.id, stored.document.value)
+    }
+
     /// SHA-256 hex digest of `data`. Used to key `pdfHashIndex`.
     /// Computed on whatever thread the caller is on; small enough
     /// even for large PDFs (~30ms for 50MB on a modern iPad).
-    static func sha256Hex(of data: Data) -> String {
+    nonisolated static func sha256Hex(of data: Data) -> String {
         let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()
     }

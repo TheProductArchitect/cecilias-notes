@@ -146,7 +146,7 @@ final class ExportService {
         // Non-PDF-derived notebooks fall through to the
         // rasterise pipeline below, unchanged.
         if PDFDerivedExport.derivationSource(for: notebook) != nil {
-            let count = try PDFDerivedExport.export(
+            let count = try await PDFDerivedExport.export(
                 notebook:  notebook,
                 pages:     exportPages,
                 outputURL: outputURL,
@@ -175,43 +175,76 @@ final class ExportService {
         let pageBounds = exportPages[0].pageSize.pointSize.asCGRect
         let pdfInfo    = makePDFInfo(notebook: notebook)
 
-        let renderer   = UIGraphicsPDFRenderer(bounds: pageBounds, format: pdfInfo)
-        let coverIncluded = options.includeCoverPage
 
-        try renderer.writePDF(to: outputURL) { ctx in
-            // Cover page
-            if coverIncluded {
-                ctx.beginPage()
-                drawCoverPage(ctx: ctx.cgContext, notebook: notebook, bounds: pageBounds)
-            }
-
-            // Content pages
-            for (localIdx, page) in exportPages.enumerated() {
-                let bounds = page.pageSize.pointSize.asCGRect
-                ctx.beginPage()
-                let cgCtx = ctx.cgContext
-
-                drawTemplate(page.backgroundTemplate, ctx: cgCtx, bounds: bounds)
-                drawMediaAttachments(page, ctx: cgCtx, bounds: bounds, notebook: notebook)
-                drawV6Highlights(page, ctx: cgCtx, bounds: bounds)
-                drawStrokes(page, ctx: cgCtx, bounds: bounds, quality: options.quality)
-                drawV6Shapes(page, ctx: cgCtx, bounds: bounds)
-                drawTextBlocks(page, ctx: cgCtx, bounds: bounds)
-                drawV6TextElements(page, ctx: cgCtx, bounds: bounds)
-                drawV6StickyNotes(page, ctx: cgCtx, bounds: bounds)
-
-                if options.includeTranscriptions {
-                    drawAudioMarkers(page, ctx: cgCtx, bounds: bounds)
-                }
-                if options.includePageNumbers {
-                    let label = "\(localIdx + 1) / \(total)"
-                    drawPageNumber(label, ctx: cgCtx, bounds: bounds)
-                }
-
-                let progressValue = Double(localIdx + 1) / Double(total)
-                progress(progressValue)
-            }
+        // Drawn step by step, pausing between steps, so a long notebook
+        // doesn't freeze the app. (`UIGraphicsPDFRenderer` can only draw
+        // the whole document in one go.)
+        var mediaBox = pageBounds
+        guard let pdf = CGContext(outputURL as CFURL, mediaBox: &mediaBox, pdfInfo.documentInfo as CFDictionary) else {
+            throw ExportError.pdfWriteFailed
         }
+        let pacer = WorkPacer()
+        func draw(_ step: () -> Void) async {
+            autoreleasepool {
+                UIGraphicsPushContext(pdf)
+                step()
+                UIGraphicsPopContext()
+            }
+            await pacer.breathe()
+        }
+        func beginPage() {
+            pdf.beginPDFPage(nil)
+            // UIKit draws from the top left, PDF from the bottom left.
+            pdf.translateBy(x: 0, y: pageBounds.height)
+            pdf.scaleBy(x: 1, y: -1)
+        }
+
+        do {
+            if options.includeCoverPage {
+                beginPage()
+                await draw { drawCoverPage(ctx: pdf, notebook: notebook, bounds: pageBounds) }
+                pdf.endPDFPage()
+            }
+
+            for (localIdx, page) in exportPages.enumerated() {
+                try Task.checkCancellation()
+                beginPage()
+                // Skip a page that sync removed while we paused.
+                if page.modelContext != nil {
+                    let bounds = page.pageSize.pointSize.asCGRect
+                    let images = fetchImageElements(forPageId: page.id)
+                    let ink = await Self.inkImage(for: page, in: bounds, scale: options.quality.scale)
+                    var steps: [() -> Void] = [
+                        { self.drawTemplate(page.backgroundTemplate, ctx: pdf, bounds: bounds) },
+                    ]
+                    steps += images.map { image in
+                        { self.drawImageElement(image, ctx: pdf, bounds: bounds) }
+                    }
+                    steps += [
+                        { self.drawV6Highlights(page, ctx: pdf, bounds: bounds) },
+                        { ink?.draw(in: bounds) },
+                        { self.drawV6Shapes(page, ctx: pdf, bounds: bounds) },
+                        { self.drawTextBlocks(page, ctx: pdf, bounds: bounds) },
+                        { self.drawV6TextElements(page, ctx: pdf, bounds: bounds) },
+                        { self.drawV6StickyNotes(page, ctx: pdf, bounds: bounds) },
+                    ]
+                    if options.includeTranscriptions {
+                        steps.append { self.drawAudioMarkers(page, ctx: pdf, bounds: bounds) }
+                    }
+                    if options.includePageNumbers {
+                        steps.append { self.drawPageNumber("\(localIdx + 1) / \(total)", ctx: pdf, bounds: bounds) }
+                    }
+                    for step in steps where page.modelContext != nil { await draw(step) }
+                }
+                pdf.endPDFPage()
+                progress(Double(localIdx + 1) / Double(total))
+            }
+        } catch {
+            pdf.closePDF()
+            try? FileManager.default.removeItem(at: outputURL)
+            throw error
+        }
+        pdf.closePDF()
 
         let attrs    = try FileManager.default.attributesOfItem(atPath: outputURL.path)
         let fileSize = (attrs[.size] as? Int64) ?? 0
@@ -964,23 +997,26 @@ final class ExportService {
         // dropped. `rotate(by:)` is counter-clockwise in PDF
         // context, so negate to match the on-screen direction.
         let elements = fetchImageElements(forPageId: page.id)
-        for element in elements {
-            guard let content = element.imageContent,
-                  let image = exportImage(for: content) else { continue }
+        for element in elements { drawImageElement(element, ctx: ctx, bounds: bounds) }
+    }
 
-            let rect = CGRect(
-                x:      element.normalizedX      * bounds.width,
-                y:      element.normalizedY      * bounds.height,
-                width:  element.normalizedWidth  * bounds.width,
-                height: element.normalizedHeight * bounds.height
-            )
-            ctx.saveGState()
-            ctx.translateBy(x: rect.midX, y: rect.midY)
-            ctx.rotate(by: -CGFloat(element.rotation))
-            ctx.translateBy(x: -rect.width / 2, y: -rect.height / 2)
-            image.draw(in: CGRect(origin: .zero, size: rect.size))
-            ctx.restoreGState()
-        }
+    private func drawImageElement(_ element: PageElement, ctx: CGContext, bounds: CGRect) {
+        guard element.modelContext != nil,
+              let content = element.imageContent,
+              let image = exportImage(for: content) else { return }
+
+        let rect = CGRect(
+            x:      element.normalizedX      * bounds.width,
+            y:      element.normalizedY      * bounds.height,
+            width:  element.normalizedWidth  * bounds.width,
+            height: element.normalizedHeight * bounds.height
+        )
+        ctx.saveGState()
+        ctx.translateBy(x: rect.midX, y: rect.midY)
+        ctx.rotate(by: -CGFloat(element.rotation))
+        ctx.translateBy(x: -rect.width / 2, y: -rect.height / 2)
+        image.draw(in: CGRect(origin: .zero, size: rect.size))
+        ctx.restoreGState()
     }
 
     // MARK: - PencilKit strokes (rasterised)
@@ -988,13 +1024,28 @@ final class ExportService {
     private func drawStrokes(_ page: Page, ctx: CGContext, bounds: CGRect, quality: ExportQuality) {
         // Step 8: read via the V6 stroke singleton instead of the
         // retired `Page.strokeData` field.
-        guard let data    = StorageService.shared.strokeData(for: page),
-              let drawing = try? PKDrawing(data: data)
-        else { return }
+        guard let data = StorageService.shared.strokeData(for: page) else { return }
+        Self.inkImage(data, in: bounds, scale: quality.scale)?.draw(in: bounds)
+    }
 
-        let scale = quality.scale
-        let image = drawing.image(from: bounds, scale: scale)
-        image.draw(in: bounds)
+    /// Render saved ink. Always in light mode, like the page in the
+    /// editor: in dark mode PencilKit turns black ink white, which
+    /// would vanish on the exported paper.
+    nonisolated static func inkImage(_ data: Data, in rect: CGRect, scale: CGFloat) -> UIImage? {
+        guard let drawing = try? PKDrawing(data: data) else { return nil }
+        var image: UIImage?
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            image = drawing.image(from: rect, scale: scale)
+        }
+        return image
+    }
+
+    /// Ink for a page, rendered off the main thread.
+    static func inkImage(for page: Page, in rect: CGRect, scale: CGFloat) async -> UIImage? {
+        guard let data = StorageService.shared.strokeData(for: page) else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            inkImage(data, in: rect, scale: scale)
+        }.value
     }
 
     // MARK: - Text blocks (searchable PDF text)

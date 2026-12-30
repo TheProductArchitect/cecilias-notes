@@ -31,10 +31,9 @@ enum MacPDFImport {
         intoExisting notebook: Notebook?,
         afterPageNumber: Int?
     ) async -> (notebookId: UUID?, pagesImported: Int) {
-        guard let data = try? Data(contentsOf: sourceURL) else { return (nil, 0) }
         let title = notebook?.title ?? uniqueTitle(from: sourceURL, storage: storage)
         return await importDocument(
-            data: data,
+            source: sourceURL,
             title: title,
             subjectId: subjectId,
             storage: storage,
@@ -62,22 +61,22 @@ enum MacPDFImport {
 
     @discardableResult
     private static func importDocument(
-        data: Data,
+        source: URL,
         title: String,
         subjectId: UUID?,
         storage: StorageService,
         intoExisting notebook: Notebook?,
         afterPageNumber: Int?
     ) async -> (notebookId: UUID?, pagesImported: Int) {
-        let hash = MediaStorage.sha256Hex(of: data)
-        let pdfDocumentId = MediaStorage.writePDF(from: data, hash: hash)
-        guard let document = PDFDocument(url: MediaStorage.url(forPDF: pdfDocumentId)) else { return (nil, 0) }
-        let indices = Array(0..<document.pageCount)
+        guard let stored = await MediaStorage.storePDF(from: source) else { return (nil, 0) }
+        let pdfDocumentId = stored.id
+        let handoff = Handoff(stored.document)
+        let indices = Array(0..<stored.document.pageCount)
         guard !indices.isEmpty else { return (nil, 0) }
 
         let payloads: [Payload] = await Task.detached(priority: .userInitiated) {
             indices.compactMap { index -> Payload? in
-                guard let page = document.page(at: index) else { return nil }
+                guard let page = handoff.value.page(at: index) else { return nil }
                 let bounds = page.bounds(for: .mediaBox)
                 let contentId = UUID()
                 let previewName = renderPreview(for: page, bounds: bounds, contentId: contentId)
@@ -107,22 +106,14 @@ enum MacPDFImport {
             target = created
         }
 
-        var anchor = afterPageNumber ?? {
+        let anchor = afterPageNumber ?? {
             let nums = storage.fetchPages(in: target).map(\.pageNumber)
             return nums.max() ?? 0
         }()
 
         let pageSize = target.pageSize.pointSize
 
-        for payload in payloads {
-            guard let newPage = try? storage.createPage(
-                in: target,
-                after: anchor,
-                pageSize: target.pageSize,
-                backgroundTemplate: target.defaultTemplate
-            ) else { continue }
-            anchor = newPage.pageNumber
-
+        await storage.createPages(for: payloads, in: target, after: anchor) { payload, newPage in
             if let text = payload.extractedText, !text.isEmpty {
                 insertEditableText(text, on: newPage, notebook: target, pageSize: pageSize, context: context)
             } else {

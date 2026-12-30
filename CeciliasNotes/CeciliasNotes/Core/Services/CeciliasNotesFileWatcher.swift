@@ -208,8 +208,7 @@ final class CeciliasNotesFileWatcher {
                 // the SwiftData reconstruct touches the main actor.
                 recordEvent(filename: url.lastPathComponent, kind: .imported)
                 Task { @MainActor in
-                    if let data = try? Data(contentsOf: url),
-                       let nb = await NotebookArchiveIO.importArchiveAsync(data: data) {
+                    if let nb = await NotebookArchiveIO.importArchive(from: url) {
                         MultipeerNotebookHint.broadcastNotebookChanged(notebookId: nb.id)
                     }
                     try? FileManager.default.removeItem(at: url)

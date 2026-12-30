@@ -45,9 +45,8 @@ final class ShareViewController: UIViewController {
         // after 2 minutes without ever firing `completeRequest` —
         // the share sheet hung. A spinner + brand label is the
         // minimum surface the share-extension framework considers
-        // "real UI," and the user only sees it for a fraction of a
-        // second before the deep link transitions them into the
-        // main app.
+        // "real UI," and the user sees it only until
+        // the "saved" message.
         view.backgroundColor = .systemBackground
         let stack = UIStackView(arrangedSubviews: [spinner, statusLabel])
         stack.axis = .vertical
@@ -68,96 +67,34 @@ final class ShareViewController: UIViewController {
 
     // MARK: - Ingest
 
+    /// Saves into the shared inbox, says so, and closes. The app picks
+    /// the item up the next time it opens. (Share extensions aren't
+    /// allowed to launch their app, so we don't try.)
     private func ingestAndComplete() async {
-        // Save the file to the app-group inbox, then deep-link into
-        // the main app. `completeRequest` MUST run inside `open`'s
-        // completion handler — calling them back-to-back without
-        // the chain caused iOS to suspend the extension before the
-        // URL was actually dispatched, leaving the share sheet
-        // hung for ~2 minutes before the system reaped it.
-        let kind = await ingestAttachments()
-        await MainActor.run {
-            spinner.stopAnimating()
-        }
-        // Brief settle so iOS has time to flush the view update
-        // before the deep-link transition. Without this the
-        // extension's view never gets a chance to repaint, which
-        // historically broke the open call on some iOS versions.
-        try? await Task.sleep(nanoseconds: 250_000_000)
-        await MainActor.run {
-            // Notebook archives should open the imported notebook,
-            // not bounce through the library home. PDF / image /
-            // text shares still need the library surface so the
-            // import picker / quick-capture UI can present.
-            let deepLink: URL
-            switch kind {
-            case .notebookArchive:
-                deepLink = URL(string: "ceciliasnotes://inbox")!
-            case .other:
-                deepLink = URL(string: "ceciliasnotes://library")!
-            }
-            // `extensionContext?.open(_:)` is unreliable for share
-            // extensions on every iOS version we ship to (17.6+) —
-            // the call returns success but the host app never
-            // actually launches, leaving the user dumped back to
-            // the source app's home screen. The reliable workaround
-            // is to walk the responder chain until we hit something
-            // that handles `openURL:`. The share-host scene exposes
-            // a parent UIResponder that dispatches the URL to the
-            // system, which DOES launch the target app.
-            openHostURL(deepLink)
-            // Fire `completeRequest` after a brief delay so the
-            // openURL: dispatch lands before the extension is torn
-            // down. Calling them back-to-back races the system —
-            // the extension exits before iOS has a chance to act
-            // on the URL.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                self?.extensionContext?.completeRequest(
-                    returningItems: nil,
-                    completionHandler: nil
-                )
-            }
-        }
+        let before = inboxCount()
+        await ingestAttachments()
+        let saved = inboxCount() > before
+
+        spinner.stopAnimating()
+        statusLabel.text = saved
+            ? "Saved. Open Cecilia\u{2019}s Notes to see it."
+            : "This item couldn\u{2019}t be saved."
+        UIAccessibility.post(notification: .announcement, argument: statusLabel.text)
+        try? await Task.sleep(for: .seconds(saved ? 1.2 : 2))
+        extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
     }
 
-    /// Walks the responder chain looking for a responder that
-    /// implements `openURL:`. The share-host scene's parent
-    /// responder dispatches the URL through `LSApplicationWorkspace`,
-    /// which launches the registered app even from inside a share
-    /// extension. Used in place of the unreliable
-    /// `extensionContext.open(_:)`.
-    @MainActor
-    private func openHostURL(_ url: URL) {
-        var responder: UIResponder? = self
-        let selector = NSSelectorFromString("openURL:")
-        while let current = responder {
-            if let app = current as? UIApplication {
-                app.open(url, options: [:], completionHandler: nil)
-                return
-            }
-            if current.responds(to: selector) {
-                _ = current.perform(selector, with: url)
-                return
-            }
-            responder = current.next
-        }
+    private func inboxCount() -> Int {
+        guard let inbox = inboxURL() else { return 0 }
+        return (try? FileManager.default.contentsOfDirectory(atPath: inbox.path))?.count ?? 0
     }
 
-    private enum IngestKind {
-        /// At least one `.ceciliabook` was copied into the inbox —
-        /// the main app should open the imported notebook.
-        case notebookArchive
-        /// PDF / image / text / web URL — library UI decides next.
-        case other
-    }
-
-    private func ingestAttachments() async -> IngestKind {
-        guard let inboxURL = inboxURL() else { return .other }
+    private func ingestAttachments() async {
+        guard let inboxURL = inboxURL() else { return }
 
         let attachments = (extensionContext?.inputItems as? [NSExtensionItem])?
             .flatMap { $0.attachments ?? [] } ?? []
 
-        var sawNotebook = false
         let notebookTypeID = "app.ceciliasnotes.notebook"
 
         for provider in attachments {
@@ -168,13 +105,10 @@ final class ShareViewController: UIViewController {
                     suggestedExt: "ceciliabook",
                     inbox: inboxURL
                 )
-                sawNotebook = true
             } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                 await ingestText(provider: provider, typeID: UTType.plainText.identifier, inbox: inboxURL)
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                if await ingestURL(provider: provider, inbox: inboxURL) {
-                    sawNotebook = true
-                }
+                await ingestURL(provider: provider, inbox: inboxURL)
             } else if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
                 await writeAttachment(
                     provider: provider,
@@ -193,27 +127,22 @@ final class ShareViewController: UIViewController {
             } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 // Files sometimes hands notebook archives as a bare
                 // file URL without the custom UTI registered yet.
-                if await ingestURL(provider: provider, typeID: UTType.fileURL.identifier, inbox: inboxURL) {
-                    sawNotebook = true
-                }
+                await ingestURL(provider: provider, typeID: UTType.fileURL.identifier, inbox: inboxURL)
             }
         }
-        return sawNotebook ? .notebookArchive : .other
     }
 
-    /// Returns `true` when the provider was a `.ceciliabook` file
-    /// copy (not a web-link capture).
-    @discardableResult
+    /// Copies a `.ceciliabook` file, or saves a web link as a note.
     private func ingestURL(
         provider: NSItemProvider,
         typeID: String = UTType.url.identifier,
         inbox: URL
-    ) async -> Bool {
+    ) async {
         let item: NSSecureCoding?
         do {
             item = try await provider.loadItem(forTypeIdentifier: typeID, options: nil)
         } catch {
-            return false
+            return
         }
         // Notebook archives shared from Files (or another device) are
         // FILE imports, not link captures — writing the URL string as
@@ -230,7 +159,7 @@ final class ShareViewController: UIViewController {
                 let dest = inbox.appendingPathComponent("\(UUID().uuidString).\(ext)")
                 try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
                 try? FileManager.default.copyItem(at: fileURL, to: dest)
-                return true
+                return
             }
         }
 
@@ -245,11 +174,10 @@ final class ShareViewController: UIViewController {
             urlString = nil
         }
         guard let link = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty else {
-            return false
+            return
         }
         let title = URL(string: link)?.host ?? "Link"
         writeCapturePayload(title: title, body: link, inbox: inbox)
-        return false
     }
 
     private func ingestText(provider: NSItemProvider, typeID: String, inbox: URL) async {

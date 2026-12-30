@@ -8,7 +8,7 @@ A Zara-editorial, handwriting-first note-taking app for **iPad, iPhone, and Mac*
 
 ## Status
 
-- **iPad:** shipping, TestFlight & App Store.
+- **iPad:** on TestFlight; App Store release pending review.
 - **iPhone:** shipping. Handwriting is intentionally not offered.
 - **Mac:** in verification. Doc Mode is the default writing surface; Canvas Mode preserves the iPad layout for mixed-content notebooks.
 

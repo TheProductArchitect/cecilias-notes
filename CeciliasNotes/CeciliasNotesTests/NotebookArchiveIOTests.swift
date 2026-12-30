@@ -84,7 +84,8 @@ final class NotebookArchiveIOTests: XCTestCase {
         try storage.context.save()
 
         // Export → import
-        let data = try XCTUnwrap(NotebookArchiveIO.archiveData(for: nb), "export must produce data")
+        let exported = await NotebookArchiveIO.archiveData(for: nb)
+        let data = try XCTUnwrap(exported, "export must produce data")
         let importedOpt = await NotebookArchiveIO.importArchive(data: data)
         let imported = try XCTUnwrap(importedOpt, "import must succeed")
 
@@ -155,7 +156,8 @@ final class NotebookArchiveIOTests: XCTestCase {
         storage.context.insert(el)
         try storage.context.save()
 
-        let data = try XCTUnwrap(NotebookArchiveIO.archiveData(for: a))
+        let exported = await NotebookArchiveIO.archiveData(for: a)
+        let data = try XCTUnwrap(exported)
         let importedOpt2 = await NotebookArchiveIO.importArchive(data: data)
         let imported = try XCTUnwrap(importedOpt2)
 
@@ -204,7 +206,8 @@ final class NotebookArchiveIOTests: XCTestCase {
         }
         try storage.context.save()
 
-        let data = try XCTUnwrap(NotebookArchiveIO.archiveData(for: nb), "export must produce data")
+        let exported = await NotebookArchiveIO.archiveData(for: nb)
+        let data = try XCTUnwrap(exported, "export must produce data")
         let importedOpt = await NotebookArchiveIO.importArchive(data: data)
         let imported = try XCTUnwrap(importedOpt, "import must succeed")
 

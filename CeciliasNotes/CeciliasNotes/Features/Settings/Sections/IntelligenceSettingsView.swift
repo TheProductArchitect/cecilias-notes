@@ -101,7 +101,7 @@ struct IntelligenceSettingsView: View {
                 engineRow(.appleIntelligence, title: "apple intelligence", caption: "on-device · private · marks short answers")
             }
             if mcpAvailable {
-                engineRow(.mcp, title: "mcp (mac required)", caption: "best quality · requires cecilias-notes-mcp running")
+                engineRow(.mcp, title: "ai assistant on your mac (optional)", caption: "uses the cecilias-notes-mcp connector")
             }
             if !appleIntelligenceAvailable && !mcpAvailable {
                 Text("quiz generation needs apple intelligence (enable it in the Settings app → apple intelligence & siri) or the mac mcp helper.")
@@ -163,7 +163,7 @@ struct IntelligenceSettingsView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(theme.foreground)
                 Spacer()
-                Text(mcp.isReachable ? "connected" : "not reachable — is your Mac running?")
+                Text(mcp.isReachable ? "connected" : "optional · not connected")
                     .font(.system(size: 12))
                     .foregroundStyle(theme.foregroundSubtle)
             }

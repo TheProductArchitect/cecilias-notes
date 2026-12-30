@@ -5,8 +5,8 @@
     "CeciliasNotes/CeciliasNotesMac"
   ],
   "counts": {
-    "files": 357,
-    "types": 710,
+    "files": 361,
+    "types": 722,
     "notifications_declared": 92,
     "notification_symbols_referenced": 112
   },
@@ -30,7 +30,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 708
+      "lines": 727
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/App/CeciliasNotesCommands.swift",
@@ -219,7 +219,7 @@
       ],
       "posts": [],
       "observes": [],
-      "lines": 316
+      "lines": 324
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Models/CeciliasNotesFile.swift",
@@ -291,7 +291,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 177
+      "lines": 181
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Models/NotebookCover.swift",
@@ -750,7 +750,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 410
+      "lines": 414
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/CeciliasNotesFileWatcher.swift",
@@ -773,7 +773,7 @@
         ".ceciliasNotesInboxEventsChanged"
       ],
       "observes": [],
-      "lines": 305
+      "lines": 310
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/CeciliasNotesImporter.swift",
@@ -790,7 +790,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 457
+      "lines": 506
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/CeciliasNotesParser.swift",
@@ -830,7 +830,8 @@
       "target": "CeciliasNotes",
       "imports": [
         "Combine",
-        "Foundation"
+        "Foundation",
+        "SwiftData"
       ],
       "declared_types": [
         "CloudSyncManager",
@@ -845,7 +846,24 @@
         "MultipeerNotebookHint.changedNotification",
         ".NSMetadataQueryDidFinishGathering"
       ],
-      "lines": 378
+      "lines": 400
+    },
+    {
+      "path": "CeciliasNotes/CeciliasNotes/Core/Services/CommsTestHarness.swift",
+      "module": "Core",
+      "target": "CeciliasNotes",
+      "imports": [
+        "CryptoKit",
+        "Foundation",
+        "MultipeerConnectivity"
+      ],
+      "declared_types": [
+        "CommsTestHarness"
+      ],
+      "extends": [],
+      "posts": [],
+      "observes": [],
+      "lines": 196
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/CoverToneAssigner.swift",
@@ -1072,7 +1090,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 96
+      "lines": 101
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/MediaStorage.swift",
@@ -1081,6 +1099,7 @@
       "imports": [
         "CryptoKit",
         "Foundation",
+        "PDFKit",
         "SwiftData",
         "os"
       ],
@@ -1093,7 +1112,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 548
+      "lines": 583
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/MediaSyncBackfill.swift",
@@ -1244,7 +1263,7 @@
         "MultipeerLiveInk.receivedNotification"
       ],
       "observes": [],
-      "lines": 627
+      "lines": 648
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/MultipeerSyncService.swift",
@@ -1272,7 +1291,7 @@
         "MultipeerLiveInk.receivedNotification"
       ],
       "observes": [],
-      "lines": 756
+      "lines": 771
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/NewNotebookCustomiseTrigger.swift",
@@ -1332,7 +1351,7 @@
         ".audioElementsChanged"
       ],
       "observes": [],
-      "lines": 508
+      "lines": 540
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/NotebookMarkdownExport.swift",
@@ -1371,7 +1390,7 @@
       ],
       "posts": [],
       "observes": [],
-      "lines": 234
+      "lines": 240
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/NotebookPreferences.swift",
@@ -1434,7 +1453,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 86
+      "lines": 107
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/Quiz/AppleIntelligenceQuizGenerator.swift",
@@ -1621,7 +1640,7 @@
         ".searchIndexLoaded"
       ],
       "observes": [],
-      "lines": 745
+      "lines": 757
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/ShareInboxWatcher.swift",
@@ -1644,7 +1663,7 @@
         ".ceciliasNotesOpenNotebook"
       ],
       "observes": [],
-      "lines": 170
+      "lines": 177
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/SpotlightService.swift",
@@ -1718,11 +1737,12 @@
         ".pdfPageElementsChanged",
         ".mediaAttachmentsChanged",
         ".userDataReset",
+        ".audioElementsChanged",
         ".syntheticDataDidChange",
         ".syntheticDataDidChange"
       ],
       "observes": [],
-      "lines": 2575
+      "lines": 2773
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Core/Services/SyncConflictLog.swift",
@@ -1897,6 +1917,21 @@
       "lines": 43
     },
     {
+      "path": "CeciliasNotes/CeciliasNotes/Core/Utilities/StallMonitor.swift",
+      "module": "Core",
+      "target": "CeciliasNotes",
+      "imports": [
+        "Foundation"
+      ],
+      "declared_types": [
+        "StallMonitor"
+      ],
+      "extends": [],
+      "posts": [],
+      "observes": [],
+      "lines": 29
+    },
+    {
       "path": "CeciliasNotes/CeciliasNotes/Core/Utilities/TagValidator.swift",
       "module": "Core",
       "target": "CeciliasNotes",
@@ -1911,6 +1946,21 @@
       "posts": [],
       "observes": [],
       "lines": 67
+    },
+    {
+      "path": "CeciliasNotes/CeciliasNotes/Core/Utilities/WorkPacer.swift",
+      "module": "Core",
+      "target": "CeciliasNotes",
+      "imports": [
+        "Foundation"
+      ],
+      "declared_types": [
+        "WorkPacer"
+      ],
+      "extends": [],
+      "posts": [],
+      "observes": [],
+      "lines": 30
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/DesignSystem/BrandIconRenderer.swift",
@@ -2262,7 +2312,8 @@
       "target": "CeciliasNotes",
       "imports": [
         "Accelerate",
-        "Foundation"
+        "Foundation",
+        "os"
       ],
       "declared_types": [
         "AudioRecorderError",
@@ -2271,7 +2322,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 279
+      "lines": 325
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Audio/SpeechTranscriber.swift",
@@ -2281,7 +2332,8 @@
         "AVFoundation",
         "Accelerate",
         "Foundation",
-        "Speech"
+        "Speech",
+        "os"
       ],
       "declared_types": [
         "SpeechTranscriber"
@@ -2289,7 +2341,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 300
+      "lines": 324
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Audio/WaveformView.swift",
@@ -2331,7 +2383,7 @@
         ".audioElementsChanged"
       ],
       "observes": [],
-      "lines": 260
+      "lines": 290
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/AudioElements/AudioElementView.swift",
@@ -2454,7 +2506,7 @@
         "MultipeerLiveInk.receivedNotification",
         "rectCacheNote"
       ],
-      "lines": 3034
+      "lines": 3048
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Canvas/EditorPageOverlayInputs.swift",
@@ -2478,11 +2530,13 @@
       "imports": [
         "CoreGraphics"
       ],
-      "declared_types": [],
+      "declared_types": [
+        "HorizontalCentering"
+      ],
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 66
+      "lines": 101
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Canvas/PageElementOrdering.swift",
@@ -2597,7 +2651,7 @@
         ".highlightElementsChanged",
         ".stickyNotesChanged"
       ],
-      "lines": 955
+      "lines": 939
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Customise/CustomisePill.swift",
@@ -2661,7 +2715,8 @@
         "EditorView",
         "TwoFingerLongPressDetector",
         "Coordinator",
-        "TwoFingerPassthroughView"
+        "TwoFingerPassthroughView",
+        "RecordingMessageAlert"
       ],
       "extends": [],
       "posts": [],
@@ -2675,7 +2730,7 @@
         ".ceciliasNotesCommandPrint",
         ".ceciliasNotesCanvasShouldPanTo"
       ],
-      "lines": 1233
+      "lines": 1264
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/EditorViewModel+Highlighter.swift",
@@ -2738,7 +2793,7 @@
         ".NSPersistentStoreRemoteChange",
         "UserDefaults.didChangeNotification"
       ],
-      "lines": 2613
+      "lines": 2635
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/HeaderVisibility.swift",
@@ -3102,7 +3157,7 @@
       "observes": [
         ".AVAudioEngineConfigurationChange"
       ],
-      "lines": 1257
+      "lines": 1283
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Media/ImageImportPicker.swift",
@@ -3337,7 +3392,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 647
+      "lines": 634
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/PDFElements/PDFReferenceImporter.swift",
@@ -3362,7 +3417,7 @@
         "requestSwitchNotebookNotification"
       ],
       "observes": [],
-      "lines": 566
+      "lines": 547
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/PageStrip/PageStripView.swift",
@@ -3432,6 +3487,21 @@
       ],
       "observes": [],
       "lines": 451
+    },
+    {
+      "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Recording/DictationPager.swift",
+      "module": "Features",
+      "target": "CeciliasNotes",
+      "imports": [
+        "Foundation"
+      ],
+      "declared_types": [
+        "DictationPager"
+      ],
+      "extends": [],
+      "posts": [],
+      "observes": [],
+      "lines": 65
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Recording/DictationSummaryPreference.swift",
@@ -3521,6 +3591,8 @@
         "State",
         "VoiceNoteContext",
         "DictationContext",
+        "RecordingClock",
+        "RecordingElapsedText",
         "DictationTimeoutError"
       ],
       "extends": [],
@@ -3528,7 +3600,7 @@
       "observes": [
         "AVAudioSession.interruptionNotification"
       ],
-      "lines": 762
+      "lines": 759
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Shapes/PencilFingerDragSurface.swift",
@@ -4063,12 +4135,14 @@
         "UIKit"
       ],
       "declared_types": [
-        "EditorToolbarView"
+        "EditorToolbarView",
+        "EditorMoreMenu",
+        "Snapshot"
       ],
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 601
+      "lines": 646
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Editor/Toolbar/SaveStatusIndicator.swift",
@@ -4305,13 +4379,12 @@
       ],
       "declared_types": [
         "ExportOptionsView",
-        "RangeParseError",
         "ExportViewState"
       ],
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 627
+      "lines": 590
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Export/ExportService.swift",
@@ -4326,6 +4399,7 @@
       ],
       "declared_types": [
         "PageRange",
+        "ParseError",
         "ExportQuality",
         "ExportOptions",
         "ExportDeliveryFormat",
@@ -4337,7 +4411,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 1398
+      "lines": 1494
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Export/PDFDerivedExport.swift",
@@ -4357,7 +4431,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 441
+      "lines": 469
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Export/RecentExportsView.swift",
@@ -4589,7 +4663,7 @@
         ".shareInboxImageArrived",
         ".shareInboxCaptureArrived"
       ],
-      "lines": 780
+      "lines": 793
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Library/LibraryViewModel.swift",
@@ -4628,7 +4702,7 @@
         ".imageImportCompleted",
         ".imageImportCancelled"
       ],
-      "lines": 1613
+      "lines": 1620
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Library/MacSmartList.swift",
@@ -4715,12 +4789,13 @@
       ],
       "declared_types": [
         "SearchResultsView",
-        "SearchResultRow"
+        "SearchResultRow",
+        "SearchHighlight"
       ],
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 207
+      "lines": 227
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Library/Sidebar/SubjectSidebarView.swift",
@@ -4791,7 +4866,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 403
+      "lines": 462
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Library/Trash/TrashView.swift",
@@ -4861,7 +4936,7 @@
       ],
       "posts": [],
       "observes": [],
-      "lines": 320
+      "lines": 344
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Onboarding/YourNameCard.swift",
@@ -5014,7 +5089,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 243
+      "lines": 254
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Settings/Sections/AppearanceSettingsView.swift",
@@ -5128,7 +5203,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 85
+      "lines": 105
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Settings/Sections/StorageSettingsView.swift",
@@ -5158,7 +5233,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 241
+      "lines": 258
     },
     {
       "path": "CeciliasNotes/CeciliasNotes/Features/Settings/SettingsViewModel.swift",
@@ -5425,7 +5500,7 @@
         "notification"
       ],
       "observes": [],
-      "lines": 81
+      "lines": 91
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Capture/MacCaptureHotkey.swift",
@@ -5487,7 +5562,7 @@
         ".macLiveTranscriptUpdated"
       ],
       "observes": [],
-      "lines": 181
+      "lines": 187
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Capture/MacFloatingRecordingControls.swift",
@@ -5506,7 +5581,7 @@
         ".macScrollToRecordingPage"
       ],
       "observes": [],
-      "lines": 141
+      "lines": 142
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Capture/MacLectureRecordingView.swift",
@@ -5538,7 +5613,7 @@
         ".macScrollToRecordingPage"
       ],
       "observes": [],
-      "lines": 105
+      "lines": 106
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Capture/MacMeetingSummary.swift",
@@ -5613,7 +5688,8 @@
         "MacRecordingSession",
         "Mode",
         "VoiceMemoContext",
-        "TranscriptionContext"
+        "TranscriptionContext",
+        "MacRecordingFeed"
       ],
       "extends": [],
       "posts": [
@@ -5623,7 +5699,7 @@
         ".macScrollToRecordingPage"
       ],
       "observes": [],
-      "lines": 436
+      "lines": 452
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Capture/MacVoiceMemoRecordingView.swift",
@@ -5655,7 +5731,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 80
+      "lines": 85
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/DesignSystem/MacFocusChrome.swift",
@@ -5685,6 +5761,7 @@
       ],
       "declared_types": [
         "MacDocBlock",
+        "MacRecordingClock",
         "MacDocAudioBlock",
         "MacDocTextBlock",
         "MacDocInlineRecordingChrome",
@@ -5703,7 +5780,7 @@
         ".macRequestHandoffToIPad"
       ],
       "observes": [],
-      "lines": 785
+      "lines": 795
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Editor/DocMode/MacDocModeView.swift",
@@ -5927,7 +6004,7 @@
         ".macAskAIAboutElement",
         ".macRequestHandoffToIPad"
       ],
-      "lines": 732
+      "lines": 734
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Editor/MacElementTransform.swift",
@@ -6300,7 +6377,7 @@
       ],
       "posts": [],
       "observes": [],
-      "lines": 197
+      "lines": 208
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Export/MacExportSheet.swift",
@@ -6333,7 +6410,7 @@
       "extends": [],
       "posts": [],
       "observes": [],
-      "lines": 34
+      "lines": 37
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Export/MacRecentExportsView.swift",
@@ -6461,6 +6538,11 @@
         ".macOpenSearch",
         ".macSearchInNotebook",
         ".macToggleSidebar",
+        ".macZoomIn",
+        ".macZoomOut",
+        ".macZoomReset",
+        ".macToggleFocusMode",
+        ".macQuickCaptureToggle",
         ".macInsertText",
         ".macInsertImage",
         ".macInsertStickyNote",
@@ -6477,20 +6559,14 @@
         ".macMovePageUp",
         ".macMovePageDown",
         ".macDeletePage",
-        ".macZoomIn",
-        ".macZoomOut",
-        ".macZoomReset",
-        ".macToggleFocusMode",
-        ".macQuickCaptureToggle",
         ".macOpenCommandPalette",
         ".macSelectNextElement",
         ".macSelectPreviousElement",
         ".macDeleteSelectedElement",
-        ".macOpenSettings",
         ".macInsertShape"
       ],
       "observes": [],
-      "lines": 229
+      "lines": 278
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Onboarding/MacOnboardingView.swift",
@@ -6556,7 +6632,7 @@
         ".macOpenNotebook"
       ],
       "observes": [],
-      "lines": 34
+      "lines": 51
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Services/MacPDFImport.swift",
@@ -6577,7 +6653,7 @@
         ".textElementsChanged"
       ],
       "observes": [],
-      "lines": 274
+      "lines": 265
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Services/MacServicesImport.swift",
@@ -6612,7 +6688,7 @@
       "observes": [
         ".syncConflictLogChanged"
       ],
-      "lines": 223
+      "lines": 228
     },
     {
       "path": "CeciliasNotes/CeciliasNotesMac/Settings/MacDebugSettingsView.swift",
@@ -7548,6 +7624,12 @@
       ]
     },
     {
+      "name": "CommsTestHarness",
+      "kind": "enum",
+      "file": "CeciliasNotes/CeciliasNotes/Core/Services/CommsTestHarness.swift",
+      "conforms_to": []
+    },
+    {
       "name": "ContentLayerGestureController",
       "kind": "class",
       "file": "CeciliasNotes/CeciliasNotes/Features/Editor/TextBlocks/TextModeGestureController.swift",
@@ -7790,6 +7872,12 @@
       "conforms_to": []
     },
     {
+      "name": "DictationPager",
+      "kind": "struct",
+      "file": "CeciliasNotes/CeciliasNotes/Features/Editor/Recording/DictationPager.swift",
+      "conforms_to": []
+    },
+    {
       "name": "DictationSummaryPreference",
       "kind": "enum",
       "file": "CeciliasNotes/CeciliasNotes/Features/Editor/Recording/DictationSummaryPreference.swift",
@@ -7843,6 +7931,15 @@
       "kind": "struct",
       "file": "CeciliasNotes/CeciliasNotes/Features/Quiz/QuizTakingViewModel.swift",
       "conforms_to": []
+    },
+    {
+      "name": "EditorMoreMenu",
+      "kind": "struct",
+      "file": "CeciliasNotes/CeciliasNotes/Features/Editor/Toolbar/EditorToolbarView.swift",
+      "conforms_to": [
+        "View",
+        "@MainActor Equatable"
+      ]
     },
     {
       "name": "EditorPageHandoffModifier",
@@ -8231,6 +8328,14 @@
       "kind": "struct",
       "file": "CeciliasNotes/CeciliasNotes/Features/Library/Ask/AskMyNotesView.swift",
       "conforms_to": []
+    },
+    {
+      "name": "HorizontalCentering",
+      "kind": "struct",
+      "file": "CeciliasNotes/CeciliasNotes/Features/Editor/Canvas/MagneticSnapMath.swift",
+      "conforms_to": [
+        "Equatable"
+      ]
     },
     {
       "name": "IICameraPicker",
@@ -9483,6 +9588,22 @@
       ]
     },
     {
+      "name": "MacRecordingClock",
+      "kind": "struct",
+      "file": "CeciliasNotes/CeciliasNotesMac/Editor/DocMode/MacDocBlock.swift",
+      "conforms_to": [
+        "View"
+      ]
+    },
+    {
+      "name": "MacRecordingFeed",
+      "kind": "class",
+      "file": "CeciliasNotes/CeciliasNotesMac/Capture/MacRecordingSession.swift",
+      "conforms_to": [
+        "ObservableObject"
+      ]
+    },
+    {
       "name": "MacRecordingPulseDot",
       "kind": "struct",
       "file": "CeciliasNotes/CeciliasNotesMac/Capture/MacVoiceMemoRecordingView.swift",
@@ -10477,10 +10598,11 @@
     },
     {
       "name": "ParseError",
-      "kind": "enum",
-      "file": "CeciliasNotes/CeciliasNotes/Core/Services/CeciliasNotesParser.swift",
+      "kind": "struct",
+      "file": "CeciliasNotes/CeciliasNotes/Features/Export/ExportService.swift",
       "conforms_to": [
-        "Error"
+        "Error",
+        "Equatable"
       ]
     },
     {
@@ -10874,14 +10996,6 @@
       "conforms_to": []
     },
     {
-      "name": "RangeParseError",
-      "kind": "struct",
-      "file": "CeciliasNotes/CeciliasNotes/Features/Export/ExportOptionsView.swift",
-      "conforms_to": [
-        "Error"
-      ]
-    },
-    {
       "name": "RecentExportsView",
       "kind": "struct",
       "file": "CeciliasNotes/CeciliasNotes/Features/Export/RecentExportsView.swift",
@@ -10911,6 +11025,30 @@
         "Codable",
         "Identifiable",
         "Equatable"
+      ]
+    },
+    {
+      "name": "RecordingClock",
+      "kind": "class",
+      "file": "CeciliasNotes/CeciliasNotes/Features/Editor/Recording/RecordingSession.swift",
+      "conforms_to": [
+        "ObservableObject"
+      ]
+    },
+    {
+      "name": "RecordingElapsedText",
+      "kind": "struct",
+      "file": "CeciliasNotes/CeciliasNotes/Features/Editor/Recording/RecordingSession.swift",
+      "conforms_to": [
+        "View"
+      ]
+    },
+    {
+      "name": "RecordingMessageAlert",
+      "kind": "struct",
+      "file": "CeciliasNotes/CeciliasNotes/Features/Editor/EditorView.swift",
+      "conforms_to": [
+        "ViewModifier"
       ]
     },
     {
@@ -11126,6 +11264,12 @@
       ]
     },
     {
+      "name": "SearchHighlight",
+      "kind": "enum",
+      "file": "CeciliasNotes/CeciliasNotes/Features/Library/Search/SearchResultsView.swift",
+      "conforms_to": []
+    },
+    {
       "name": "SearchIndexService",
       "kind": "class",
       "file": "CeciliasNotes/CeciliasNotes/Core/Services/SearchIndexService.swift",
@@ -11330,6 +11474,14 @@
       ]
     },
     {
+      "name": "Snapshot",
+      "kind": "struct",
+      "file": "CeciliasNotes/CeciliasNotes/Features/Editor/Toolbar/EditorToolbarView.swift",
+      "conforms_to": [
+        "Equatable"
+      ]
+    },
+    {
       "name": "Source",
       "kind": "enum",
       "file": "CeciliasNotes/CeciliasNotes/Features/Editor/Media/ImageImportPicker.swift",
@@ -11412,6 +11564,12 @@
         "Codable",
         "Sendable"
       ]
+    },
+    {
+      "name": "StallMonitor",
+      "kind": "enum",
+      "file": "CeciliasNotes/CeciliasNotes/Core/Utilities/StallMonitor.swift",
+      "conforms_to": []
     },
     {
       "name": "State",
@@ -12082,6 +12240,12 @@
       "conforms_to": []
     },
     {
+      "name": "WorkPacer",
+      "kind": "class",
+      "file": "CeciliasNotes/CeciliasNotes/Core/Utilities/WorkPacer.swift",
+      "conforms_to": []
+    },
+    {
       "name": "YourNameCard",
       "kind": "struct",
       "file": "CeciliasNotes/CeciliasNotes/Features/Onboarding/YourNameCard.swift",
@@ -12619,6 +12783,7 @@
         "name": "audioElementsChanged",
         "posted_in": [
           "CeciliasNotes/CeciliasNotes/Core/Services/NotebookArchiveIO.swift",
+          "CeciliasNotes/CeciliasNotes/Core/Services/StorageService.swift",
           "CeciliasNotes/CeciliasNotes/Core/Services/StorageService.swift",
           "CeciliasNotes/CeciliasNotes/Features/Editor/AudioElements/AudioElementCommit.swift",
           "CeciliasNotes/CeciliasNotes/Features/Editor/AudioElements/AudioElementCommit.swift",
@@ -13191,8 +13356,7 @@
           "CeciliasNotes/CeciliasNotesMac/Capture/MacCommandPaletteView.swift",
           "CeciliasNotes/CeciliasNotesMac/Library/MacLibraryActionStrip.swift",
           "CeciliasNotes/CeciliasNotesMac/MacRootView.swift",
-          "CeciliasNotes/CeciliasNotesMac/MacRootView.swift",
-          "CeciliasNotes/CeciliasNotesMac/MacToolbar.swift"
+          "CeciliasNotes/CeciliasNotesMac/MacRootView.swift"
         ],
         "observed_in": [
           "CeciliasNotes/CeciliasNotesMac/App/MacAppDelegate.swift",

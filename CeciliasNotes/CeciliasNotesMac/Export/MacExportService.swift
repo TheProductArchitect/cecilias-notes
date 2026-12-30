@@ -55,14 +55,20 @@ enum MacExportService {
         storage: StorageService
     ) async throws -> URL {
         let pdf = PDFDocument()
-        for (index, page) in pages.enumerated() {
-            let image = await renderPage(page, notebook: notebook, storage: storage, scale: 2)
-            guard let image, let pdfPage = PDFPage(image: image) else { continue }
-            pdf.insert(pdfPage, at: index)
+        let pacer = WorkPacer()
+        for page in pages {
+            try Task.checkCancellation()
+            await pacer.breathe()
+            guard page.modelContext != nil,
+                  let image = await renderPage(page, notebook: notebook, storage: storage, scale: 2),
+                  let pdfPage = PDFPage(image: image) else { continue }
+            pdf.insert(pdfPage, at: pdf.pageCount)
         }
         guard pdf.pageCount > 0 else { throw MacExportError.noPages }
         let url = try uniqueOutputURL(notebook: notebook, extension: "pdf", isDirectory: false)
-        pdf.write(to: url)
+        let finished = Handoff(pdf)
+        let written = await Task.detached(priority: .userInitiated) { finished.value.write(to: url) }.value
+        guard written else { throw CocoaError(.fileWriteUnknown) }
         return url
     }
 
@@ -74,12 +80,17 @@ enum MacExportService {
         let folder = try uniqueOutputURL(notebook: notebook, extension: "png", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (index, page) in pages.enumerated() {
-            guard let image = await renderPage(page, notebook: notebook, storage: storage, scale: 2),
-                  let tiff = image.tiffRepresentation,
-                  let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]) else { continue }
+            try Task.checkCancellation()
+            guard page.modelContext != nil,
+                  let image = await renderPage(page, notebook: notebook, storage: storage, scale: 2) else { continue }
+            let rendered = Handoff(image)
             let file = folder.appendingPathComponent(String(format: "page-%03d.png", index + 1))
-            try png.write(to: file)
+            try await Task.detached(priority: .userInitiated) {
+                guard let tiff = rendered.value.tiffRepresentation,
+                      let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+                else { return }
+                try png.write(to: file)
+            }.value
         }
         return folder
     }

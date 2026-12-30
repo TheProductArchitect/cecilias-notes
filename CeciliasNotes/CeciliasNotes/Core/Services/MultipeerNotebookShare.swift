@@ -77,7 +77,7 @@ enum MultipeerNotebookShare {
     // MARK: - Send
 
     @discardableResult
-    static func send(notebook: Notebook, toPeerNamed name: String) -> SendResult {
+    static func send(notebook: Notebook, toPeerNamed name: String) async -> SendResult {
         guard let key = MultipeerPairingStore.sharedKey(forPeerName: name) else {
             return .notConnected
         }
@@ -85,7 +85,7 @@ enum MultipeerNotebookShare {
         // recipient gets the notebook AS IT IS, editable — not the
         // text-only `.inkbook` mirror. The receiver's Inbox watcher
         // routes `.ceciliabook` to `NotebookArchiveIO`.
-        guard let body = NotebookArchiveIO.archiveData(for: notebook) else {
+        guard let body = await NotebookArchiveIO.archiveData(for: notebook) else {
             return .exportFailed
         }
         guard body.count <= CeciliasNotesParser.maxFileBytes else {

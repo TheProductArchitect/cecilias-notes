@@ -54,10 +54,9 @@ enum PDFReferenceImporter {
         destination: Destination
     ) async -> UUID? {
         guard !pageIndices.isEmpty else { return nil }
-        guard let data = try? Data(contentsOf: sourceURL) else { return nil }
-        let hash = MediaStorage.sha256Hex(of: data)
-        let pdfDocumentId = MediaStorage.writePDF(from: data, hash: hash)
-        guard let document = PDFDocument(url: MediaStorage.url(forPDF: pdfDocumentId)) else { return nil }
+        guard let stored = await MediaStorage.storePDF(from: sourceURL) else { return nil }
+        let pdfDocumentId = stored.id
+        let document = Handoff(stored.document)
 
         struct PerPagePayload {
             let pageIndex: Int
@@ -71,6 +70,7 @@ enum PDFReferenceImporter {
             let extractedText: String?
         }
         let payloads: [PerPagePayload] = await Task.detached(priority: .userInitiated) {
+            let document = document.value
             var out: [PerPagePayload] = []
             for index in pageIndices {
                 guard index >= 0, index < document.pageCount,
@@ -148,16 +148,10 @@ enum PDFReferenceImporter {
         let existingPages = (targetNotebook.pages ?? [])
             .filter { $0.deletedAt == nil }
             .map(\.pageNumber)
-        var anchorPageNumber = existingPages.max() ?? 0
-        for payload in payloads {
-            guard let newPage = try? StorageService.shared.createPage(
-                in: targetNotebook,
-                after: anchorPageNumber,
-                pageSize: targetNotebook.pageSize,
-                backgroundTemplate: targetNotebook.defaultTemplate
-            ) else { continue }
-            anchorPageNumber = newPage.pageNumber
-
+        let anchorPageNumber = existingPages.max() ?? 0
+        await StorageService.shared.createPages(
+            for: payloads, in: targetNotebook, after: anchorPageNumber
+        ) { payload, newPage in
             let element = PageElement(
                 id: UUID(),
                 pageId: newPage.id,
@@ -212,22 +206,14 @@ enum PDFReferenceImporter {
         let didStart = sourceURL.startAccessingSecurityScopedResource()
         defer { if didStart { sourceURL.stopAccessingSecurityScopedResource() } }
 
-        guard let data = try? Data(contentsOf: sourceURL) else {
+        guard let stored = await MediaStorage.storePDF(from: sourceURL) else {
             #if DEBUG
-            dlog("[PDFImport] couldn't read source bytes from \(sourceURL.lastPathComponent)")
+            dlog("[PDFImport] couldn't store or open \(sourceURL.lastPathComponent)")
             #endif
             return
         }
-
-        let hash = MediaStorage.sha256Hex(of: data)
-        let pdfDocumentId = MediaStorage.writePDF(from: data, hash: hash)
-
-        guard let document = PDFDocument(url: MediaStorage.url(forPDF: pdfDocumentId)) else {
-            #if DEBUG
-            dlog("[PDFImport] PDFKit failed to load stored copy of \(sourceURL.lastPathComponent)")
-            #endif
-            return
-        }
+        let pdfDocumentId = stored.id
+        let document = Handoff(stored.document)
 
         // Render previews + compute per-page sizing on a background
         // task so the main actor isn't blocked by PDFKit work.
@@ -239,6 +225,7 @@ enum PDFReferenceImporter {
             let extractedText: String?
         }
         let payloads: [PerPagePayload] = await Task.detached(priority: .userInitiated) {
+            let document = document.value
             var out: [PerPagePayload] = []
             for index in pageIndices {
                 guard index >= 0, index < document.pageCount,
@@ -372,7 +359,7 @@ enum PDFReferenceImporter {
             //   • newNotebook      → fresh notebook, anchor at 0
             //   • existingNotebook → append after the last existing
             //                        page in the target notebook
-            var anchorPageNumber: Int = {
+            let anchorPageNumber: Int = {
                 switch destination {
                 case .afterCurrentPage:
                     return viewModel.currentPage.pageNumber
@@ -387,15 +374,9 @@ enum PDFReferenceImporter {
                     return 0   // unreachable in this branch
                 }
             }()
-            for payload in payloads {
-                guard let newPage = try? StorageService.shared.createPage(
-                    in: targetNotebook,
-                    after: anchorPageNumber,
-                    pageSize: targetNotebook.pageSize,
-                    backgroundTemplate: targetNotebook.defaultTemplate
-                ) else { continue }
-                anchorPageNumber = newPage.pageNumber
-
+            await StorageService.shared.createPages(
+                for: payloads, in: targetNotebook, after: anchorPageNumber
+            ) { payload, newPage in
                 let element = PageElement(
                     id: UUID(),
                     pageId: newPage.id,

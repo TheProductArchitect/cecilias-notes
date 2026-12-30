@@ -1,6 +1,6 @@
 # Cecilia's Notes — Robustness & Threading Map
 
-Last updated: 2026-07-12. Documents how major processes run, which thread owns them, known race/ANR/crash risks, and what was hardened in the robustness pass.
+Last updated: 2026-12-30. Documents how major processes run, which thread owns them, known race/ANR/crash risks, and what was hardened in the robustness pass.
 
 ---
 
@@ -13,6 +13,7 @@ Last updated: 2026-07-12. Documents how major processes run, which thread owns t
 | `StrokeCache` | `@MainActor` | Write-through on stroke edits; blob fetch AND `PKDrawing` decode on a background `ModelContext` (2026-07-10) |
 | `MainThreadWatchdog` | Background queue | Records hangs synchronously via `SessionHealth`; DEBUG builds dump the MAIN thread's stack at hang time (SIGPROF + `backtrace()`) |
 | `MetricKitCollector` | MetricKit background queue | Release-build eye: OS-collected hang/crash diagnostics (with stacks) written to `Documents/Diagnostics/*.json` on the launch after an incident |
+| PDF import/export, `.ceciliabook` | Files, hashing, previews, ink and final write in `Task.detached`; rows and page drawing on main in small steps paced by `WorkPacer` | Never loop over pages on main without `breathe()`; `LargePDFResponsivenessTests` fails above 250 ms |
 | MCP `.inkbook` export | `Task.detached` — build AND write on a background `ModelContext` | Pass notebook IDs across the boundary, never model objects |
 | Vision / OCR / shape detect | `Task.detached` | Results applied on main only |
 | UI tests (`-uiTesting`) | Main | Wipes store; CloudKit disabled in container |

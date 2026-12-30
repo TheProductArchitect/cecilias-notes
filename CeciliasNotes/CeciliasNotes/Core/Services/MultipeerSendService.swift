@@ -127,7 +127,7 @@ final class MultipeerSendService: NSObject, ObservableObject {
     func pair(with code: String, to peer: MCPeerID) {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count == 6, trimmed.allSatisfy(\.isNumber) else {
-            status = .error("Enter the six-digit code shown on the iPad.")
+            status = .error("Enter the six-digit code shown on the other device.")
             return
         }
         keepBrowsingAlive = false
@@ -144,7 +144,7 @@ final class MultipeerSendService: NSObject, ObservableObject {
         pendingCode = trimmed
         pendingFirstParty = false
         guard trimmed.count == 6 else {
-            status = .error("Enter the six-digit code shown on the iPad.")
+            status = .error("Enter the six-digit code shown on the other device.")
             return
         }
         if let id = selectedDeviceID,
@@ -458,9 +458,9 @@ final class MultipeerSendService: NSObject, ObservableObject {
         pairingTimeoutTask = nil
         switch header.result {
         case "wrong_code":
-            status = .error("Wrong pairing code — check the digits on the iPad and try again.")
+            status = .error("Wrong pairing code — check the digits on the other device and try again.")
         case "no_pairing_window":
-            status = .error("Pairing window closed on the iPad — tap show pairing code again.")
+            status = .error("Pairing window closed on the other device — tap show pairing code again.")
         default:
             status = .error("Pairing failed (\(header.result ?? "unknown")).")
         }

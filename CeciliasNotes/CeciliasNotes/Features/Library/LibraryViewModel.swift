@@ -325,7 +325,11 @@ final class LibraryViewModel: ObservableObject {
     /// cross-Apple-Account share path — same-account devices sync
     /// via iCloud and never appear in the send menu).
     func sendNotebookToPeer(_ notebook: Notebook, peerName: String) {
-        switch MultipeerNotebookShare.send(notebook: notebook, toPeerNamed: peerName) {
+        Task { await send(notebook, toPeer: peerName) }
+    }
+
+    private func send(_ notebook: Notebook, toPeer peerName: String) async {
+        switch await MultipeerNotebookShare.send(notebook: notebook, toPeerNamed: peerName) {
         case .sent:
             flashInfo("Sent \u{201C}\(notebook.title)\u{201D} to \(peerName)")
         case .tooLarge:
@@ -1214,16 +1218,13 @@ final class LibraryViewModel: ObservableObject {
         let didStart = url.startAccessingSecurityScopedResource()
         defer { if didStart { url.stopAccessingSecurityScopedResource() } }
 
-        guard let pdfData = try? Data(contentsOf: url),
-              let pdf = PDFDocument(url: url) else { return nil }
-        let pageCount = pdf.pageCount
-        guard pageCount > 0 else { return nil }
-
         // Hash + dedup the file into MediaStorage. Re-imports of
         // the same PDF resolve to the same `pdfDocumentId` so
         // every PDFPageContent created below shares one file.
-        let pdfHash = MediaStorage.sha256Hex(of: pdfData)
-        let pdfDocumentId = MediaStorage.writePDF(from: pdfData, hash: pdfHash)
+        guard let stored = await MediaStorage.storePDF(from: url) else { return nil }
+        let pdfDocumentId = stored.id
+        let sourcePages = await Self.readPDFPages(Handoff(stored.document))
+        guard let firstSource = sourcePages.first else { return nil }
 
         let rawName = url.deletingPathExtension().lastPathComponent
         let cleanTitle = rawName
@@ -1275,39 +1276,26 @@ final class LibraryViewModel: ObservableObject {
         // page already exists (createNotebook seeds it); the
         // rest get created on demand below.
         let context = StorageService.shared.context
-        if let firstPage = (notebook.pages ?? []).first,
-           let pdfPage = pdf.page(at: 0) {
+        if let firstPage = (notebook.pages ?? []).first {
             attachPDFPageElement(
-                to: firstPage,
-                notebookId: notebook.id,
-                pdfDocumentId: pdfDocumentId,
-                pageIndex: 0,
-                pdfPage: pdfPage,
-                context: context
+                to: firstPage, notebookId: notebook.id,
+                pdfDocumentId: pdfDocumentId, source: firstSource, context: context
             )
         }
-        for i in 1..<pageCount {
-            guard let page = try? storage.createPage(
-                in: notebook,
-                after: i,
-                pageSize: pageSize,
-                backgroundTemplate: .blank
-            ) else { continue }
-            guard let pdfPage = pdf.page(at: i) else { continue }
+        await storage.createPages(
+            for: Array(sourcePages.dropFirst()), in: notebook, after: 1,
+            pageSize: pageSize, backgroundTemplate: .blank
+        ) { source, page in
             attachPDFPageElement(
-                to: page,
-                notebookId: notebook.id,
-                pdfDocumentId: pdfDocumentId,
-                pageIndex: i,
-                pdfPage: pdfPage,
-                context: context
+                to: page, notebookId: notebook.id,
+                pdfDocumentId: pdfDocumentId, source: source, context: context
             )
         }
         do {
             try context.save()
         } catch {
             #if DEBUG
-            dlog("[LibraryVM] PDF import SAVE FAILED notebookId=\(notebook.id) pageCount=\(pageCount): \(error)")
+            dlog("[LibraryVM] PDF import SAVE FAILED notebookId=\(notebook.id) pageCount=\(sourcePages.count): \(error)")
             #endif
         }
         // `pdfPageElementsChanged` is defined on the iOS
@@ -1323,6 +1311,38 @@ final class LibraryViewModel: ObservableObject {
         return notebook
     }
 
+    /// What an import needs from one page of the source PDF.
+    private nonisolated struct PDFSourcePage: Sendable {
+        let contentId: UUID
+        let pageIndex: Int
+        let size: CGSize
+        let previewFilename: String?
+        /// Embedded text, so quizzes can read the PDF without scanning
+        /// it. Nil for image-only PDFs.
+        let text: String?
+    }
+
+    /// Previews and text for every page, made off the main thread.
+    private nonisolated static func readPDFPages(_ pdf: Handoff<PDFDocument>) async -> [PDFSourcePage] {
+        await Task.detached(priority: .userInitiated) {
+            (0..<pdf.value.pageCount).compactMap { index in
+                autoreleasepool {
+                    guard let page = pdf.value.page(at: index) else { return nil }
+                    let contentId = UUID()
+                    let preview = page.thumbnail(of: CGSize(width: 400, height: 520), for: .mediaBox)
+                    let text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return PDFSourcePage(
+                        contentId: contentId,
+                        pageIndex: index,
+                        size: page.bounds(for: .mediaBox).size,
+                        previewFilename: MediaStorage.writePDFPreview(preview, contentId: contentId),
+                        text: text.isEmpty ? nil : text
+                    )
+                }
+            }
+        }.value
+    }
+
     /// Workflow A helper: create one `PageElement(.pdfPage) +
     /// PDFPageContent` at zIndex 0 filling `page` (normalised
     /// bounds (0, 0, 1, 1)). The PDF file is already deduped /
@@ -1334,15 +1354,9 @@ final class LibraryViewModel: ObservableObject {
         to page: Page,
         notebookId: UUID,
         pdfDocumentId: UUID,
-        pageIndex: Int,
-        pdfPage: PDFPage,
+        source: PDFSourcePage,
         context: ModelContext
     ) {
-        let bounds = pdfPage.bounds(for: .mediaBox)
-        let preview = pdfPage.thumbnail(of: CGSize(width: 400, height: 520), for: .mediaBox)
-        let contentId = UUID()
-        let previewName = MediaStorage.writePDFPreview(preview, contentId: contentId)
-
         let element = PageElement(
             id: UUID(),
             pageId: page.id,
@@ -1354,23 +1368,14 @@ final class LibraryViewModel: ObservableObject {
             normalizedHeight: 1,
             zIndex: 0
         )
-        // Pull the embedded text layer so quiz generation can read
-        // the PDF without an OCR pass at runtime. Returns nil for
-        // image-only / scanned PDFs — those drop through to the
-        // higher tiers.
-        let extracted: String? = {
-            guard let raw = pdfPage.string else { return nil }
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        }()
         let content = PDFPageContent(
-            id: contentId,
+            id: source.contentId,
             pdfDocumentId: pdfDocumentId,
-            pageIndex: pageIndex,
-            originalPageWidth: Double(bounds.width),
-            originalPageHeight: Double(bounds.height),
-            previewImageFilename: previewName,
-            extractedText: extracted
+            pageIndex: source.pageIndex,
+            originalPageWidth: Double(source.size.width),
+            originalPageHeight: Double(source.size.height),
+            previewImageFilename: source.previewFilename,
+            extractedText: source.text
         )
         element.pdfPageContent = content
         context.insert(element)
@@ -1525,8 +1530,10 @@ final class LibraryViewModel: ObservableObject {
     @Published var shareArchiveURL: URL?
 
     func shareNotebookArchive(_ notebook: Notebook) {
-        guard let url = NotebookArchiveIO.exportToFile(notebook) else { return }
-        shareArchiveURL = url
+        Task {
+            guard let url = await NotebookArchiveIO.exportToFile(notebook) else { return }
+            shareArchiveURL = url
+        }
     }
 
     func moveNotebook(_ notebook: Notebook, to subjectId: UUID?) {

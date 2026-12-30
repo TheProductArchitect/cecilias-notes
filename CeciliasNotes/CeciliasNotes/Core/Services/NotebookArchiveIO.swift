@@ -16,9 +16,8 @@ enum NotebookArchiveIO {
     /// Serialize a notebook to a `.ceciliabook` file on disk and return
     /// its URL (written into the exports temp area). Returns nil if the
     /// notebook can't be read.
-    static func exportToFile(_ notebook: Notebook) -> URL? {
-        guard let archive = buildArchive(for: notebook) else { return nil }
-        guard let data = try? JSONEncoder().encode(archive) else { return nil }
+    static func exportToFile(_ notebook: Notebook) async -> URL? {
+        guard let data = await archiveData(for: notebook) else { return nil }
         let safeName = notebook.title
             .components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>"))
             .joined(separator: "-")
@@ -39,12 +38,21 @@ enum NotebookArchiveIO {
 
     /// Serialize a notebook straight to `Data` (for the multipeer send
     /// path, which frames bytes rather than files).
-    static func archiveData(for notebook: Notebook) -> Data? {
-        guard let archive = buildArchive(for: notebook) else { return nil }
-        return try? JSONEncoder().encode(archive)
+    static func archiveData(for notebook: Notebook) async -> Data? {
+        guard let built = await buildArchive(for: notebook) else { return nil }
+        // PDFs and the final encode can be hundreds of MB: off the main thread.
+        return await Task.detached(priority: .userInitiated) {
+            var archive = built.archive
+            var documents: [String: String] = [:]
+            for (key, url) in built.pdfs {
+                documents[key] = (try? Data(contentsOf: url))?.base64EncodedString()
+            }
+            archive.pdfDocuments = documents.isEmpty ? nil : documents
+            return try? JSONEncoder().encode(archive)
+        }.value
     }
 
-    static func buildArchive(for notebook: Notebook) -> NotebookArchive? {
+    private static func buildArchive(for notebook: Notebook) async -> (archive: NotebookArchive, pdfs: [String: URL])? {
         let storage = StorageService.shared
         let pages = storage.fetchPages(in: notebook)
         guard !pages.isEmpty else { return nil }
@@ -54,10 +62,13 @@ enum NotebookArchiveIO {
         }
 
         var media: [String: String] = [:]
-        var pdfDocs: [String: String] = [:]
+        var pdfDocs: [String: URL] = [:]
+        let pacer = WorkPacer()
         var archivePages: [NotebookArchive.ArchivePage] = []
 
         for page in pages {
+            await pacer.breathe()
+            guard page.modelContext != nil else { continue }
             let elements = fetchElements(pageId: page.id)
             var archiveElements: [NotebookArchive.ArchiveElement] = []
             for el in elements {
@@ -72,7 +83,7 @@ enum NotebookArchiveIO {
             ))
         }
 
-        return NotebookArchive(
+        let archive = NotebookArchive(
             exportedAt: iso.string(from: Date()),
             notebook: .init(
                 title: notebook.title,
@@ -84,14 +95,15 @@ enum NotebookArchiveIO {
             ),
             pages: archivePages,
             media: media.isEmpty ? nil : media,
-            pdfDocuments: pdfDocs.isEmpty ? nil : pdfDocs
+            pdfDocuments: nil
         )
+        return (archive, pdfDocs)
     }
 
     private static func archiveElement(
         _ el: PageElement,
         media: inout [String: String],
-        pdfDocs: inout [String: String]
+        pdfDocs: inout [String: URL]
     ) -> NotebookArchive.ArchiveElement? {
         var out = NotebookArchive.ArchiveElement(
             kind: el.kind.rawValue,
@@ -157,10 +169,7 @@ enum NotebookArchiveIO {
         case .pdfPage:
             guard let c = el.pdfPageContent else { return nil }
             let docKey = c.pdfDocumentId.uuidString
-            if pdfDocs[docKey] == nil,
-               let bytes = try? Data(contentsOf: MediaStorage.url(forPDF: c.pdfDocumentId)) {
-                pdfDocs[docKey] = bytes.base64EncodedString()
-            }
+            pdfDocs[docKey] = MediaStorage.url(forPDF: c.pdfDocumentId)
             out.pdfPage = .init(
                 pdfDocumentId: docKey,
                 pageIndex: c.pageIndex,
@@ -194,7 +203,8 @@ enum NotebookArchiveIO {
 
     @discardableResult
     static func importArchive(from url: URL) async -> Notebook? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+        guard let data else { return nil }
         return await importArchiveAsync(data: data)
     }
 

@@ -11,12 +11,15 @@ enum MacPrintService {
 
         Task {
             let pdf = PDFDocument()
-            for (index, page) in pages.enumerated() {
-                guard let image = await MacExportService.renderPage(
+            let pacer = WorkPacer()
+            for page in pages {
+                await pacer.breathe()
+                guard page.modelContext != nil,
+                let image = await MacExportService.renderPage(
                     page, notebook: notebook, storage: storage, scale: 2
                 ),
                 let pdfPage = PDFPage(image: image) else { continue }
-                pdf.insert(pdfPage, at: index)
+                pdf.insert(pdfPage, at: pdf.pageCount)
             }
             guard pdf.pageCount > 0 else { return }
 

@@ -1,152 +1,150 @@
-# App Store Listing — Draft Copy
+# App Store Listing
 
-First-cut copy for App Store Connect. Tone matches the in-app
-editorial voice — lowercase wherever the brand uses it,
-matter-of-fact descriptions, no marketing-speak superlatives
-("amazing", "best", "revolutionary").
+Copy for App Store Connect. Name, subtitle and privacy policy are shared
+by the iOS and Mac versions; description, keywords and What's New are
+entered for each.
 
-## App Name (limit 30 chars)
+**Rules learned from App Review (July 2026) and the guidelines**
+- No Apple product names in the name, subtitle or keywords (5.2.5, 2.3.7).
+- Never write "Made for iPhone/iPad" (an Apple badge programme).
+- No "hidden" or "secret" features; describe everything (2.3.1).
+- No terminal commands or installs in the listing. The AI connector is
+  optional and explained on the support page.
+- Only claim what the app does on every device, or say "supported devices".
+
+## App Name
 ```
 Cecilia's Notes
 ```
-*14 / 30*
 
-## Subtitle (limit 30 chars)
+## Subtitle
 ```
 Write, draw, dictate notes
 ```
-*27 / 30*
 
-_Previously "Notebook for iPhone & iPad" — Apple App Store
-review rejected this: naming "iPhone"/"iPad" in a subtitle in
-Apple's own product-naming style ("X for iPhone & iPad") reads
-as confusingly similar to an Apple-authored compatibility badge,
-independent of whether the app actually runs on those devices.
-Device support is already surfaced via the app's platform
-metadata, so the subtitle doesn't need to repeat it — describe
-what the app does instead._
+## Promotional Text
+```
+Write by hand, type or dictate. Organise by subject, import a PDF, ask your notes a question, or turn them into a quiz. No account needed.
+```
 
-### Mac App Store subtitle (limit 30 chars)
+## Description (iOS)
 ```
-Desktop companion for notes
-```
-*28 / 30*
+Cecilia's Notes is a calm notebook for handwriting, typing and voice. Open it and write: there is no account and no advertising.
 
-## Promotional Text (limit 170 chars, updateable without app review)
-```
-Write with Apple Pencil, type, or let AI agents help you. Organise by subject. Import a PDF, ask your notes a question, generate a quiz.
-```
-*138 / 170*
-
-## Description (limit 4000 chars)
-```
-Cecilia's Notes is an editorial-feeling notebook app for iPhone, iPad, and Mac. Write with Apple Pencil on iPad, type with the keyboard everywhere, drop in a PDF or a photo, record dictation. Organise notebooks by subject, jump between them from a single library home.
-
-Write & Draw
-  • Apple Pencil with palm rejection, full PencilKit stack
-  • Pen, pencil, brush, marker, highlighter, crayon
-  • Shapes tool: rectangle, ellipse, triangle, line, arrow, star, heart, callout
-  • Pixel + whole-stroke eraser
-  • Write with finger on iPhone (no Pencil needed)
+Write and draw
+  • On iPad, draw with Apple Pencil or your finger: pen, pencil, brush, marker, highlighter and crayon
+  • On iPhone, read your handwriting and add typed text, photos and recordings
+  • Shapes, sticky notes, photos and typed text on the same page
+  • Select, move and resize what you add; undo and redo
 
 Organise
-  • Every notebook lives in a subject
-  • Drag-and-drop pages anywhere in the strip
-  • Pin notebooks, tag them, search across them
-  • Notebooks sync across your devices with iCloud
+  • Keep notebooks in subjects, pin them and tag them
+  • Search across your notebooks
+  • Choose from lined, dotted, grid and planner pages
 
-Import
-  • PDFs render as notebook pages — extract page text for search and quiz
-  • Photos and screenshots place at the tap location
-  • Share extension drops files from any app into a "ShareInbox" the library picks up
+Import and export
+  • Open a PDF as a notebook and write on it
+  • Add photos, scans and files, or send them from the share sheet
+  • Export notebooks as PDF
 
-Audio & Dictation
-  • Record voice notes alongside written pages
-  • Transcripts on supported devices
-  • Apple Intelligence post-processes long transcripts into headings + subheadings
+Record and dictate
+  • Record voice notes next to what you write
+  • Dictate straight onto the page
+  • Transcription happens on your device, where your device and language support it
 
-Quizzes From Your Notes
-  • Multiple choice, flashcards, short answer
-  • Generation runs on-device via Apple Intelligence (when available) or MCP
-  • Each quiz is renameable; the source notebook stays linked
+Study
+  • Turn notes into multiple choice, flashcard and short answer quizzes
+  • Ask a question and get an answer that cites your own pages
+  • Quizzes, answers and summaries need a device with Apple Intelligence
 
-Ask Your Notes
-  • Point a question at any notebook or subject
-  • Answers cite the pages they came from
+Make it yours
+  • Enter your name and the app shows it on the home screen, with an icon for your initial
 
-AI Agent Compatible (MCP)
-  • Let AI agents on your Mac read and write to your notebooks
-  • Seamless local network sync (Multipeer) for instant updates
-  • Works over iCloud Drive anywhere
-  • Install on your Mac via terminal: npm install -g cecilias-notes-mcp 
+Private by design
+  • Notes stay on your device and, if you are signed in to iCloud, in your own private iCloud
+  • No tracking, no analytics, no server of ours
 
-Personalised to You
-  • Tell the app your name, and it magically becomes yours
-  • The app's name and icon change dynamically to match you
-  • A few delightful, hidden surprises wait on the splash screen
-  • Hyper-personalised, totally private, and runs entirely on-device with no backend
-
-Made for iPhone, iPad, and Mac
-  • Full editor on iPad with Apple Pencil
-  • Compact layout on iPhone with finger input
-  • Mac companion for typing, review, export, and search
-  • iCloud sync keeps every device in step
-  • Settings adapt to dark mode and your accent colour
+Optional: work with an AI assistant
+  • If you use an AI assistant on your Mac, a free connector can let it read and add notes. Nothing in the app depends on it. See the support page.
 ```
 
-### Mac companion description (App Store Connect → macOS)
+## Description (Mac)
 ```
-Cecilia's Notes for Mac is the desktop companion to your iPhone and iPad notebooks. Read handwriting from iPad, edit typed text, images, PDFs, stickies, and audio. Search, quiz, export, and ask your notes — all synced through the same iCloud library.
+Cecilia's Notes on your desktop: type, organise and review your notebooks in a full window. There is no account and no advertising.
 
-  • Universal Purchase — one app for iPad, iPhone, and Mac
-  • Read iPad handwriting; edit everything else on Mac
-  • Import PDFs as full notebooks or append pages to the open notebook
-  • Rich text editing with find-and-replace, bold/italic/colour
-  • Menu-bar quick capture, Services menu, Spotlight deep links
-  • Multipeer sync with a nearby iPad when iCloud is slow
+  • Type in a clean document view with bold, italic, lists and colour
+  • Import PDFs and images, and add sticky notes and shapes
+  • Record voice notes and dictate, transcribed on your Mac where your language is supported
+  • Capture a quick thought from the menu bar
+  • Search your notebooks, and export or print them
+  • Make quizzes and ask questions about your notes on Macs with Apple Intelligence
+  • Sign in to iCloud to see the same notebooks, including your handwriting, on your other devices
+
+Notes stay on your Mac and, if you are signed in to iCloud, in your own private iCloud.
 ```
 
-## Keywords (limit 100 chars, comma-separated)
+## Keywords
 ```
-notes,notebook,handwriting,apple pencil,pdf,quiz,dictation,study,ipad,ai,mcp,agents
+notebook,handwriting,sketch,pdf,annotate,quiz,flashcards,transcribe,voice,study,lecture,journal
 ```
-*87 / 100 chars*
 
-## What's New (limit 4000 chars, per-release)
-For version 3.1:
+## What's New (3.1)
+Not shown for a first release; use it if the app is already on sale.
 ```
-• Notes added by AI agents never overwrite your drawings, pages or titles
+• Long dictations stay smooth from start to finish
+• Recording a voice note is more reliable
 • Deleted notebooks and pages stay deleted
-• The editor menu opens right away, also while you record a voice note
 • Search finds typed, dictated and sticky-note text
-• Restoring from Trash, duplicating and exporting page ranges are more reliable
-• Widgets work on iOS 17.6 and later
-• Stability fixes across iPhone, iPad and Mac
+• Many stability fixes
 ```
 
-For version 3.0 — Mac compatibility + universal platform:
+## App Review Information → Notes
 ```
-• Native Mac app — type, review, search, quiz, and export on the desktop
-• Universal Purchase — one app unlocks iPhone, iPad, and Mac
-• iPhone + iPad + Mac stay in sync through iCloud
-• Read iPad handwriting on Mac; edit typed text, PDFs, images, and audio everywhere
-• Local network sync (Multipeer) between iPhone, iPad, and Mac on the same Wi-Fi
-• Full iPhone layout: compact masthead, drawer sidebar, finger-first writing
+Thank you for the review of July 9. Both issues are fixed:
+
+1. Guideline 5.2.5: the subtitle no longer mentions any Apple product.
+2. Guideline 2.1(a): the crash after creating a subject, tapping the microphone and choosing "Voice note" is fixed. We repeat those exact steps in an automated test on iPhone and iPad.
+
+No account or sign-in is needed. Useful to know:
+
+- First launch asks for a name. It is only used to show the name on the home screen and to choose an app icon for its first letter. iOS then shows its own "You have changed the icon" message.
+- Voice note: create a subject, tap the microphone, choose Voice note, allow the microphone.
+- Background audio is used only so that a recording started by the user continues when the screen locks.
+- Transcription is on-device. If the device or language does not support it, the recording is kept without a transcript.
+- Quizzes, Ask and summaries need Apple Intelligence. Without it, the app says so.
+- Handwriting is an iPad feature. On iPhone the app shows handwriting but does not offer drawing tools; this is by design.
+- iCloud sync works when the device is signed in to iCloud and uses the user's own private iCloud.
+- Local network access is used only to find the user's own nearby devices.
+- "MCP" in Settings refers to an optional, free, open-source connector for people who use an AI assistant on their Mac. It is not needed to use or review the app, and the app itself sends no notes to any AI service.
+```
+
+## Reply to App Review (Resolution message)
+```
+Hello,
+
+Thank you for the detailed feedback. We have uploaded version 3.1, which resolves both issues.
+
+Guideline 5.2.5: we removed the Apple product names from the subtitle, and also from the keywords.
+
+Guideline 2.1(a): we fixed the crash that followed the microphone button and "Voice note". The audio callback ran on the wrong thread. We now test the same steps automatically on iPhone and iPad.
+
+Thank you for your time.
 ```
 
 ## Category
-- Primary: **Productivity**
-- Secondary: **Education**
+- Primary: **Productivity**; secondary: **Education**
 
 ## Age Rating
-- **4+** — no age-restricted content. Audio recording is local;
-  no chat / social / web content.
+Answer "None" to every content question. No chat between people, no web
+browsing, no advertising. Expected result: **4+**.
+
+## App Privacy
+- **Data Not Collected.** No tracking.
 
 ## URLs
-- **Support URL**: https://venugopinath.me/cecilias-notes/support
-- **Privacy Policy URL**: https://venugopinath.me/cecilias-notes/privacy
-- **Marketing URL** (optional): leave empty until the product page
-  mentions iPhone and Mac.
+- **Support**: https://venugopinath.me/cecilias-notes/support
+- **Privacy policy**: https://venugopinath.me/cecilias-notes/privacy
+- **Marketing** (optional): https://venugopinath.me/cecilias-notes
 
 ## Screenshots (REQUIRED, but I can't generate these)
 You must provide screenshots from real devices or the simulator.
@@ -169,25 +167,20 @@ Suggested screen captures (one per slot):
 7. Audio recording in flight
 8. Settings → cloud showing iCloud sync status
 
+Captions follow the same rules: no Apple product names as a slogan, no
+prices, and only screens the app really has.
+
 Capture on a real device with the status bar set to clean values
 (9:41 time, full battery, full signal) — use `xcrun simctl status_bar`
 in the simulator.
 
 ## Submission Checklist
-- [ ] **Two binaries**: archive `CeciliasNotes` for the iOS App Store (iPhone + iPad)
-      and `CeciliasNotesMac` for the Mac App Store.
-- [ ] In App Store Connect → iOS app → Pricing and Availability, enable
-      **Universal Purchase** and link the macOS app record.
-- [ ] iOS listing device support should show **iPhone and iPad** after
-      uploading build 3+ (`TARGETED_DEVICE_FAMILY = 1,2` + iPhone orientations).
-- [ ] Privacy manifest (`PrivacyInfo.xcprivacy`) declares the
-      required-reason APIs the app uses (UserDefaults, file
-      timestamps, CloudKit).
-- [ ] App icon at 1024×1024 in `Assets.xcassets/AppIcon.appiconset`
-      (already complete).
-- [ ] All screenshots uploaded in App Store Connect.
-- [ ] Description, keywords, support URL, privacy URL filled in.
-- [ ] Build uploaded via Xcode → Organizer → Distribute App →
-      App Store Connect.
-- [ ] TestFlight pass on at least one real iPad + one real iPhone
-      before pushing to App Review.
+- [ ] Version is **3.1** and the newest 3.1 build is selected (July's
+      review was of build 1.0 (3)), for iOS and for Mac.
+- [ ] Subtitle, keywords, promotional text and description replaced
+      with the ones above, in every language that is listed.
+- [ ] Screenshots and their captions checked against the rules above.
+- [ ] Mac screenshots uploaded (1280×800, 1440×900, 2560×1600 or 2880×1800).
+- [ ] App Privacy, age rating, support and privacy addresses filled in.
+- [ ] Review notes pasted and a phone number and email given.
+- [ ] Voice note and the colour picker's eyedropper tried on a real iPad.

@@ -132,8 +132,7 @@ final class ShareInboxWatcher {
                 guard importingArchives.insert(key).inserted else { continue }
                 Task { @MainActor in
                     defer { self.importingArchives.remove(key) }
-                    if let data = try? Data(contentsOf: file),
-                       let nb = await NotebookArchiveIO.importArchiveAsync(data: data) {
+                    if let nb = await NotebookArchiveIO.importArchive(from: file) {
                         MultipeerNotebookHint.broadcastNotebookChanged(notebookId: nb.id)
                         NotificationCenter.default.post(
                             name: .ceciliasNotesOpenNotebook,
