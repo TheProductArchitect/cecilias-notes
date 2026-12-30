@@ -596,6 +596,8 @@ final class LassoUITests: XCTestCase {
     @MainActor
     func test_recording_followsTheFinger() throws {
         let app = makeApp()
+        // Works on a Mac without a microphone.
+        app.launchArguments += ["-CNSimulatedMic"]
         app.launch()
         completeOnboarding(name: "Audio", in: app)
         openFreshNotebook(in: app)
