@@ -504,6 +504,10 @@ struct ContinuousCanvasView: UIViewRepresentable {
         /// in-flight zoom alone. iPad never reads this.
         var phoneFitAppliedForWidth: CGFloat = -1
 
+        /// Size of all pages at zoom 1. Use this for layout maths, not
+        /// `scrollView.contentSize`: UIKit scales that with the zoom.
+        private var baseContentSize = CGSize.zero
+
         private let pageGap: CGFloat
         private let warmBandPaddingFactor: CGFloat
         private let overlayWarmBandPaddingFactor: CGFloat
@@ -1312,8 +1316,13 @@ struct ContinuousCanvasView: UIViewRepresentable {
 
         private func updateContentSize(width: CGFloat, height: CGFloat) {
             guard let scrollView, let contentView else { return }
-            contentView.frame = CGRect(x: 0, y: 0, width: width, height: height)
-            scrollView.contentSize = CGSize(width: width, height: height)
+            if abs(baseContentSize.width - width) > 0.5 { phoneFitAppliedForWidth = -1 }
+            baseContentSize = CGSize(width: width, height: height)
+            // Bounds and centre, not frame: a zoomed view has a transform.
+            let scale = scrollView.zoomScale
+            contentView.bounds = CGRect(origin: .zero, size: baseContentSize)
+            contentView.center = CGPoint(x: width * scale / 2, y: height * scale / 2)
+            scrollView.contentSize = CGSize(width: width * scale, height: height * scale)
             applyContentInset()
             applyPhoneFitToWidthIfNeeded()
         }
@@ -1325,16 +1334,14 @@ struct ContinuousCanvasView: UIViewRepresentable {
         /// screen and text typed into elements lands off-screen.
         ///
         /// Runs once per scrollView bounds change — `phoneFitApplied`
-        /// caches the bounds.width we last fit against and is
-        /// invalidated by `refreshContentInsetForBounds` (which already
-        /// fires on every layout pass). This keeps the user's
+        /// caches the bounds.width we last fit against. This keeps the user's
         /// subsequent manual zoom in place; we don't ratchet back to
         /// fit-to-width after every page mount.
         private func applyPhoneFitToWidthIfNeeded() {
             guard DeviceCapabilities.isPhoneIdiom,
                   let scrollView,
                   scrollView.bounds.width > 0,
-                  scrollView.contentSize.width > 0
+                  baseContentSize.width > 0
             else { return }
             // Already fit against the current bounds — don't override
             // a user pinch.
@@ -1342,7 +1349,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
 
             // Aim for 12pt of breathing room on each side so the page
             // edge doesn't kiss the screen edge.
-            let target = (scrollView.bounds.width - 24) / scrollView.contentSize.width
+            let target = (scrollView.bounds.width - 24) / baseContentSize.width
             let fit = max(scrollView.minimumZoomScale,
                           min(1.0, target))
             // Suppress scrollViewDidZoom's `viewModel.zoomScale = z`
@@ -1382,29 +1389,17 @@ struct ContinuousCanvasView: UIViewRepresentable {
         /// stays pinned to the scroll view's left edge.
         func refreshContentInsetForBounds() {
             applyContentInset()
-            // Bounds may have grown / shrunk (rotation, sheet
-            // dismiss). Reset the phone fit cache so the next
-            // updateContentSize re-fits against the new width.
-            // iPad path is a no-op — the function is gated on
-            // isPhoneIdiom.
-            phoneFitAppliedForWidth = -1
+            // Refits only when the width changed (rotation), so a pinch
+            // survives other layout passes. No-op on iPad.
             applyPhoneFitToWidthIfNeeded()
         }
 
         private func applyContentInset() {
             guard let scrollView else { return }
-            // `contentSize` is the UNSCALED content extent. The
-            // actually-displayed extent is contentSize × zoomScale —
-            // and centering needs to compare to the displayed extent,
-            // not the unscaled one. iPad has historically run at
-            // zoomScale == 1 so the bug never showed; iPhone fits
-            // A4 to screen by setting zoomScale ≈ 0.66, which made
-            // the previous "(bounds - contentSize) / 2" formula
-            // negative and clamped to 0 — page glued to the left
-            // edge instead of centred.
+            // Centring compares the DISPLAYED extent to the viewport.
             let scale  = scrollView.zoomScale
-            let width  = scrollView.contentSize.width  * scale
-            let height = scrollView.contentSize.height * scale
+            let width  = baseContentSize.width  * scale
+            let height = baseContentSize.height * scale
             // Skip when bounds aren't yet sized — the host's
             // `layoutSubviews` will re-fire once SwiftUI gives the
             // representable its real frame.
@@ -1421,7 +1416,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
             // across screen sizes / zooms).
             let centering = MagneticSnapMath.horizontalCentering(
                 boundsWidth: scrollView.bounds.width,
-                contentWidth: scrollView.contentSize.width,
+                contentWidth: baseContentSize.width,
                 zoomScale: scale
             )
             let leftInset  = centering.inset
@@ -2748,8 +2743,8 @@ struct ContinuousCanvasView: UIViewRepresentable {
         /// scrollView hasn't been laid out yet.
         private func currentFitZoom(_ scrollView: UIScrollView) -> CGFloat? {
             guard scrollView.bounds.width > 0,
-                  scrollView.contentSize.width > 0 else { return nil }
-            let target = (scrollView.bounds.width - 24) / scrollView.contentSize.width
+                  baseContentSize.width > 0 else { return nil }
+            let target = (scrollView.bounds.width - 24) / baseContentSize.width
             return max(scrollView.minimumZoomScale, min(1.0, target))
         }
 
@@ -2761,17 +2756,14 @@ struct ContinuousCanvasView: UIViewRepresentable {
             let threshold: CGFloat = 44
             let inset   = scrollView.contentInset
             let offset  = scrollView.contentOffset
-            // contentSize is the UNSCALED base extent; multiply by
-            // zoomScale to get the actually-displayed size, which is
-            // what the scroll-range math needs.
             let scale   = scrollView.zoomScale
 
             // Scrollable bounds for each axis (the resting offsets at
             // which an edge sits flush against the viewport).
             let minX = -inset.left
-            let maxX = scrollView.contentSize.width * scale + inset.right - scrollView.bounds.width
+            let maxX = baseContentSize.width * scale + inset.right - scrollView.bounds.width
             let minY = -inset.top
-            let maxY = scrollView.contentSize.height * scale + inset.bottom - scrollView.bounds.height
+            let maxY = baseContentSize.height * scale + inset.bottom - scrollView.bounds.height
 
             var target = offset
             if maxX > minX {

@@ -67,8 +67,13 @@ final class MacRecordingSession: ObservableObject {
     }
 
     @Published private(set) var mode: Mode = .idle
-    @Published private(set) var elapsedSeconds: Double = 0
-    @Published private(set) var liveTranscript: String = ""
+    /// Clock and live words, apart from the session so the editor does
+    /// not redraw several times a second while recording.
+    let feed = MacRecordingFeed()
+    private(set) var liveTranscript: String {
+        get { feed.liveTranscript }
+        set { feed.liveTranscript = newValue }
+    }
     @Published var lastErrorMessage: String?
 
     private var audioRecorder: AudioRecorder?
@@ -269,6 +274,8 @@ final class MacRecordingSession: ObservableObject {
     private func stopTranscription(_ ctx: TranscriptionContext) async {
         guard let recorder = lectureRecorder else { return }
         guard let result = await recorder.stop() else { return }
+        // A late live update must not overwrite the final text.
+        cancellables.removeAll()
         let storage = StorageService.shared
 
         let fullTranscript = result.transcript.isEmpty ? liveTranscript : result.transcript
@@ -375,7 +382,9 @@ final class MacRecordingSession: ObservableObject {
 
     private func subscribeLiveTranscript(_ recorder: LectureRecorder) {
         recorder.$liveTranscript
-            .receive(on: DispatchQueue.main)
+            // Each update lays out the block and its page; a few a second
+            // read as live. `stop()` writes the complete final text.
+            .throttle(for: .milliseconds(300), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] transcript in
                 guard let self,
                       case .transcription(let ctx) = self.mode else { return }
@@ -417,7 +426,7 @@ final class MacRecordingSession: ObservableObject {
         let start = Date()
         elapsedTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.elapsedSeconds = Date().timeIntervalSince(start)
+                self?.feed.elapsedSeconds = Date().timeIntervalSince(start)
             }
         }
     }
@@ -429,8 +438,14 @@ final class MacRecordingSession: ObservableObject {
         audioRecorder = nil
         lectureRecorder = nil
         mode = .idle
-        elapsedSeconds = 0
+        feed.elapsedSeconds = 0
         liveTranscript = ""
         transcriptConsumedUTF16 = 0
     }
+}
+
+@MainActor
+final class MacRecordingFeed: ObservableObject {
+    @Published fileprivate(set) var elapsedSeconds: Double = 0
+    @Published fileprivate(set) var liveTranscript = ""
 }

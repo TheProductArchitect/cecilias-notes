@@ -9,3 +9,15 @@ bug videos/
 **/*.xcuserstate
 **/*.xcuserdatad/
 logs_venu
+
+# Local test output
+.verify/
+VERIFY_LOG.md
+*.profraw
+*.trace/
+*.xcresult/
+*.xcarchive/
+venu_logs*
+ScreenRecording_*
+.cursor/
+.claude/

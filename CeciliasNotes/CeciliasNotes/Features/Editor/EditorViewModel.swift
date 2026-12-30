@@ -797,6 +797,25 @@ final class EditorViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // Dictation adds pages as it fills them. Show each one, and move
+        // along with it unless the user is reading another page.
+        RecordingSession.shared.$state
+            .map { [notebookId = notebook.id] state -> UUID? in
+                guard case .dictation(let ctx) = state, ctx.notebookId == notebookId else { return nil }
+                return ctx.currentPageId
+            }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] pageId in
+                guard let self, let pageId, !self.pages.contains(where: { $0.id == pageId }) else { return }
+                let wasOnLastPage = self.currentPageIndex == self.pages.count - 1
+                self.refreshPages()
+                if wasOnLastPage, let index = self.pages.firstIndex(where: { $0.id == pageId }) {
+                    self.pendingScrollPageIndex = index
+                }
+            }
+            .store(in: &cancellables)
+
         resetToolbarTimer()
         refreshCurrentPageTextBlocks()
 

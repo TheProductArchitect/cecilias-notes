@@ -186,6 +186,12 @@ final class LectureRecorder: ObservableObject {
     /// directory (where it reaper-purges with the notebook).
     func start(pageId: UUID, notebookId: UUID) async throws {
         guard !isRecording else { return }
+        #if DEBUG
+        if Self.simulatesSpeech {
+            startSimulatedSpeech(pageId: pageId, notebookId: notebookId)
+            return
+        }
+        #endif
 
         // Permissions — bail early with a descriptive error if either
         // is denied. Caller surfaces a system alert.
@@ -236,6 +242,36 @@ final class LectureRecorder: ObservableObject {
         isRecording = true
         isPaused    = false
     }
+
+    #if DEBUG
+    /// UI tests: ten minutes of speech in about a minute, with no
+    /// microphone or speech model.
+    nonisolated static var simulatesSpeech: Bool {
+        ProcessInfo.processInfo.arguments.contains("-CNSimulatedSpeech")
+    }
+
+    private func startSimulatedSpeech(pageId: UUID, notebookId: UUID) {
+        self.pageId = pageId
+        self.notebookId = notebookId
+        recordId = UUID()
+        startedAt = Date()
+        MediaStorage.ensureDirectoriesExist()
+        let url = MediaStorage.url(for: .lectures, id: recordId)
+        try? Data([0]).write(to: url)
+        outputURL = url
+        isRecording = true
+        startElapsedTimer()
+        Task { @MainActor [weak self] in
+            var said = ""
+            for word in 1...1500 {
+                try? await Task.sleep(for: .milliseconds(40))
+                guard let self, self.isRecording else { return }
+                said += word % 12 == 0 ? "word\(word). " : "word\(word) "
+                if word % 5 == 0 { self.ingestPartial(said) }
+            }
+        }
+    }
+    #endif
 
     func pause() {
         guard isRecording, !isPaused else { return }

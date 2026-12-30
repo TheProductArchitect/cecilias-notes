@@ -301,3 +301,18 @@ its own focused pass (cache the sorted page list per notebook and
 invalidate on page add/delete/reorder, rather than re-fetching+re-
 sorting on every rebuild). The membership throttles from the prior
 round are already in place; don't touch them without a fresh trace.
+
+---
+
+## Large text setting is ignored
+
+Checked 2026-12-30 at the largest accessibility size: nothing breaks,
+but the app uses fixed font sizes, so text does not grow.
+
+## Nearby devices: text and new pages wait for iCloud
+
+Same-account devices pair by themselves and live ink shows at once.
+Typed text, moved items and new pages only send a "changed" hint; the
+content comes through iCloud. After 5 failed tries a device is not
+invited again until relaunch. Sending rows directly must not create a
+second copy of a row that CloudKit also delivers.

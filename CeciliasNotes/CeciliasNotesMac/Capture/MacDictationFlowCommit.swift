@@ -76,14 +76,17 @@ enum MacDictationFlowCommit {
     /// mid view-update never publish synchronously.
     static func updateText(elementId: UUID, text: String) {
         DispatchQueue.main.async {
-            applyTextUpdate(elementId: elementId, text: text)
+            applyTextUpdate(elementId: elementId, text: text, isLive: true)
         }
     }
+
+    /// Live updates reach the disk at most once a second.
+    private static var lastLiveSave = Date.distantPast
 
     /// Synchronous core — `stop()` uses this directly so everything after
     /// it (audio placement, reflow) sees the final text and any overflow
     /// split already applied.
-    static func applyTextUpdate(elementId: UUID, text: String) {
+    static func applyTextUpdate(elementId: UUID, text: String, isLive: Bool = false) {
         let context = StorageService.shared.context
         let descriptor = FetchDescriptor<PageElement>(
             predicate: #Predicate<PageElement> { $0.id == elementId }
@@ -133,7 +136,10 @@ enum MacDictationFlowCommit {
         }
 
         Page.clearInkbookStash(forPageId: element.pageId, context: context)
-        try? context.save()
+        if !isLive || Date().timeIntervalSince(lastLiveSave) >= 1 {
+            lastLiveSave = Date()
+            try? context.save()
+        }
         NotificationCenter.default.post(name: .textElementsChanged, object: nil)
         NotificationCenter.default.post(
             name: .macLiveTranscriptUpdated,

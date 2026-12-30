@@ -288,6 +288,16 @@ struct MacDocBlock: View {
     }
 }
 
+// MARK: - Recording clock
+
+/// Redraws only its own content as the recording clock ticks.
+private struct MacRecordingClock<Content: View>: View {
+    @ObservedObject private var feed = MacRecordingSession.shared.feed
+    @ViewBuilder let content: (Double) -> Content
+
+    var body: some View { content(feed.elapsedSeconds) }
+}
+
 // MARK: - Doc-mode audio player
 
 private struct MacDocAudioBlock: View {
@@ -325,7 +335,7 @@ private struct MacDocAudioBlock: View {
             Circle()
                 .fill(Color.red.opacity(0.9))
                 .frame(width: 6, height: 6)
-            Text(format(session.elapsedSeconds))
+            MacRecordingClock { Text(format($0)) }
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(theme.foregroundMuted)
             Spacer(minLength: 0)
@@ -432,7 +442,7 @@ private struct MacDocTextBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if isLiveTarget {
-                MacDocInlineRecordingChrome(elapsed: session.elapsedSeconds)
+                MacRecordingClock { MacDocInlineRecordingChrome(elapsed: $0) }
             }
 
             Group {

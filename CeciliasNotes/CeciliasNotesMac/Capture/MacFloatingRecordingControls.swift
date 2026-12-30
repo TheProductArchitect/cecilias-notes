@@ -6,6 +6,7 @@ import SwiftUI
 /// matches iPad's always-reachable "Summary on/off" chip.
 struct MacFloatingRecordingControls: View {
     @ObservedObject var session: MacRecordingSession = .shared
+    @ObservedObject private var feed = MacRecordingSession.shared.feed
     @Environment(\.theme) private var theme
     var topInset: CGFloat = 68
     @State private var pulsing = false
@@ -88,12 +89,12 @@ struct MacFloatingRecordingControls: View {
                             .textCase(.uppercase)
                             .foregroundStyle(theme.foregroundMuted)
                     }
-                    Text(formatElapsed(session.elapsedSeconds))
+                    Text(formatElapsed(feed.elapsedSeconds))
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
                         .foregroundStyle(theme.foreground)
                 }
-                if session.mode.isTranscribing, !session.liveTranscript.isEmpty {
-                    Text(session.liveTranscript)
+                if session.mode.isTranscribing, !feed.liveTranscript.isEmpty {
+                    Text(feed.liveTranscript)
                         .font(.system(size: 11))
                         .foregroundStyle(theme.foregroundMuted)
                         .lineLimit(3)

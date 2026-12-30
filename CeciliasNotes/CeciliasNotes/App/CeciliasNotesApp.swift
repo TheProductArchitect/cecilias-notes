@@ -102,6 +102,9 @@ struct CeciliasNotesApp: App {
         // so each UI test starts from a clean state. Resume is also
         // force-disabled so a UI test run never lands inside an editor
         // it didn't open itself.
+        #if DEBUG
+        StallMonitor.startIfRequested()
+        #endif
         if ProcessInfo.processInfo.arguments.contains("-uiTesting") {
             Self.resetForUITesting()
         }
@@ -118,6 +121,7 @@ struct CeciliasNotesApp: App {
         let allKeys = defaults.dictionaryRepresentation().keys
         for key in allKeys
             where key.hasPrefix("ceciliasnotes.")
+               || key.hasPrefix("library.")
                || key.hasPrefix("app.user")
                || key.hasPrefix("app.onboarding") {
             defaults.removeObject(forKey: key)

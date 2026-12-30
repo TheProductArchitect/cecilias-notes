@@ -65,6 +65,88 @@ final class CrawlUITests: XCTestCase {
         "Share…", "Search Web", "Format", "Writing Tools", "Forward", "Replace…",
     ]
 
+    private var extraArguments: [String] = []
+
+    /// Ten minutes of simulated speech in about a minute, pressing
+    /// controls meanwhile. Stalls land in /tmp/cn-stalls (StallMonitor).
+    func test_longDictation() throws {
+        try FileManager.default.createDirectory(atPath: "/tmp/cn-stalls", withIntermediateDirectories: true)
+        let tag = ProcessInfo.processInfo.environment["STALL_TAG"] ?? "new"
+        extraArguments = ["-CNSimulatedSpeech", "-CNStallLog", "/tmp/cn-stalls/\(idiom)-dictation-\(tag).jsonl"]
+        toEditor()
+        XCTAssertTrue(app.buttons["mic"].firstMatch.waitForExistence(timeout: 30))
+        app.buttons["mic"].firstMatch.tap()
+        let dictate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'dictat'")).firstMatch
+        XCTAssertTrue(dictate.waitForExistence(timeout: 8))
+        dictate.tap()
+        XCTAssertTrue(app.buttons["Stop recording"].firstMatch.waitForExistence(timeout: 15))
+        let end = Date().addingTimeInterval(65)
+        var slowest = 0.0
+        while Date() < end {
+            let start = Date()
+            app.swipeUp(); app.swipeDown()
+            slowest = max(slowest, Date().timeIntervalSince(start))
+        }
+        let start = Date()
+        app.buttons["Stop recording"].firstMatch.tap()
+        let stopped = app.buttons["Stop recording"].firstMatch.waitForNonExistence(timeout: 20)
+        print("CN-DICTATION \(idiom) \(tag) slowestSwipePair=\(slowest) stop=\(Date().timeIntervalSince(start)) stopped=\(stopped)")
+        try XCUIScreen.main.screenshot().pngRepresentation
+            .write(to: URL(fileURLWithPath: "/tmp/cn-stalls/\(idiom)-\(tag).png"))
+        XCTAssertTrue(stopped)
+        // 1500 words need about ten pages, and the open editor shows them.
+        if !isPhone {
+            let pages = app.staticTexts.allElementsBoundByIndex.compactMap { text -> Int? in
+                let parts = text.label.split(separator: " ")
+                return parts.count >= 2 && parts[1].hasPrefix("page") ? Int(parts[0]) : nil
+            }.max() ?? 0
+            XCTAssertTrue((6...16).contains(pages), "\(pages) pages")
+        }
+    }
+
+    // MARK: Layout sweep
+    //
+    // Library, editor and settings in portrait and landscape, at the
+    // default and the largest accessibility text size. Saves a picture of
+    // each to /tmp/cn-layout and lists buttons cut off by a screen edge
+    // (rows that scroll sideways also show up there: read the pictures).
+
+    func test_layout_defaultText() throws { try layoutSweep("default", []) }
+    func test_layout_largestText() throws {
+        try layoutSweep("largest", ["-UIPreferredContentSizeCategoryName",
+                                    "UICTContentSizeCategoryAccessibilityXXXL"])
+    }
+
+    private func layoutSweep(_ text: String, _ arguments: [String]) throws {
+        extraArguments = arguments
+        let dir = URL(fileURLWithPath: "/tmp/cn-layout")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let surfaces: [(String, () -> Void)] = [
+            ("library", toLibraryWithNotebook), ("editor", toEditor), ("settings", toSettings),
+        ]
+        var report = ""
+        for (name, open) in surfaces {
+            XCUIDevice.shared.orientation = .portrait
+            open()
+            for (side, orientation) in [("portrait", UIDeviceOrientation.portrait), ("landscape", .landscapeLeft)] {
+                XCUIDevice.shared.orientation = orientation
+                settle(1.5)
+                XCTAssertEqual(app.state, .runningForeground, "\(name) \(side) \(text)")
+                let bounds = app.frame
+                let tag = "\(idiom)-\(Int(min(bounds.width, bounds.height)))-\(name)-\(side)-\(text)"
+                try XCUIScreen.main.screenshot().pngRepresentation
+                    .write(to: dir.appendingPathComponent(tag + ".png"))
+                let cut = flatten().filter {
+                    $0.type == .button && $0.frame.maxX > 0 && $0.frame.minX < bounds.maxX
+                        && ($0.frame.minX < -2 || $0.frame.maxX > bounds.maxX + 2)
+                }
+                report += "\(tag) \(Int(bounds.width))x\(Int(bounds.height)) cut=\(cut.map { "\($0.label) \($0.frame.integral)" })\n"
+            }
+        }
+        try report.write(to: dir.appendingPathComponent("\(idiom)-\(text).txt"), atomically: true, encoding: .utf8)
+    }
+
     private var idiom: String { isPhone ? "iphone" : "ipad" }
 
     nonisolated override func setUpWithError() throws {
@@ -526,7 +608,7 @@ final class CrawlUITests: XCTestCase {
     private func launchFresh() {
         app?.terminate()
         app = XCUIApplication()
-        app.launchArguments += ["-uiTesting"]
+        app.launchArguments += ["-uiTesting"] + extraArguments
         app.launch()
         _ = app.textFields["Your name"].waitForExistence(timeout: 12)
     }

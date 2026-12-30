@@ -140,6 +140,7 @@ final class RecordingSession: ObservableObject {
     private var dictationRecorder: LectureRecorder?
     private var pendingRecordingURL: URL?
     private var isStopping = false
+    private var pager = DictationPager()
 
     /// Subscribers for `LectureRecorder.$liveTranscript` (Dictation
     /// only) and the elapsed-timer.
@@ -279,7 +280,10 @@ final class RecordingSession: ObservableObject {
         // Ask before adding the page, so a refusal leaves nothing behind.
         // Detached for the reason given in LectureRecorder.
         let micGranted = await Task.detached(priority: .userInitiated) {
-            await AVAudioApplication.requestRecordPermission()
+            #if DEBUG
+            if LectureRecorder.simulatesSpeech { return true }
+            #endif
+            return await AVAudioApplication.requestRecordPermission()
         }.value
         guard micGranted else {
             interruptionMessage = Self.microphoneOffMessage
@@ -367,6 +371,7 @@ final class RecordingSession: ObservableObject {
             contentId: contentId
         )
         dictationRecorder = recorder
+        pager = DictationPager()
         #if DEBUG
         dlog("[Dictation] post-start phase=assignRecorder audioElement=\(audioElementId)")
         #endif
@@ -419,13 +424,8 @@ final class RecordingSession: ObservableObject {
         #endif
     }
 
-    /// Stream the live transcript into the active dictation's
-    /// current TextContent. Heuristic overflow check: when the
-    /// running transcript on the current page exceeds
-    /// `charsPerPage`, find the last sentence boundary within
-    /// the buffer and split — earlier portion stays on the
-    /// current TextContent, remainder seeds a new TextContent on
-    /// a new page.
+    /// Write the live transcript to the page being dictated on, and
+    /// start another page when it is full (see `DictationPager`).
     private func handleLiveTranscript(_ transcript: String) {
         guard case .dictation(var ctx) = state else {
             #if DEBUG
@@ -440,73 +440,24 @@ final class RecordingSession: ObservableObject {
             return
         }
 
-        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        #if DEBUG
-        dlog("[Dictation] handleLiveTranscript routing \(trimmed.count) chars → textElement=\(currentTextId)")
-        #endif
-        DictationFlowCommit.updateText(elementId: currentTextId, text: trimmed)
+        let (current, overflow) = pager.route(transcript)
+        // Shorter than what earlier pages hold: a passing revision.
+        guard !current.isEmpty || !pager.hasEarlierPages else { return }
+        DictationFlowCommit.updateText(elementId: currentTextId, text: current)
 
-        // Approximate overflow: bytes-per-page heuristic at body
-        // text size on a typical iPad page. Cheap; the architecture
-        // doc acknowledges this as a v1 trade-off in §9. Real
-        // TextKit measurement is a follow-up if users hit it.
-        let charsPerPage = 1200
-        guard trimmed.count > charsPerPage else { return }
-
-        guard let split = sentenceBoundarySplit(trimmed, before: charsPerPage)
-        else { return }
-
-        // Commit the head text to the current element, then create
-        // a new page + TextContent for the remainder. Update state
-        // before the recorder writes more so subsequent
-        // `handleLiveTranscript` calls land on the new element.
-        DictationFlowCommit.updateText(elementId: currentTextId, text: split.head)
-        guard let next = DictationFlowCommit.createContinuationPage(
-            afterPageId: ctx.currentPageId,
-            notebookId: ctx.notebookId,
-            anchorAudioId: ctx.audioContentId,
-            initialText: split.tail
-        ) else { return }
-
+        guard let overflow,
+              let next = DictationFlowCommit.createContinuationPage(
+                afterPageId: ctx.currentPageId,
+                notebookId: ctx.notebookId,
+                anchorAudioId: ctx.audioContentId,
+                initialText: overflow
+              ) else { return }
+        // The recorder's transcript is left alone: it is also what gets
+        // saved with the recording. The pager skips the earlier pages.
+        pager.turnPage(leaving: current)
         ctx.currentPageId = next.pageId
         ctx.textElementIds.append(next.textElementId)
         state = .dictation(ctx)
-
-        // Sentence-boundary split was destructive on the recorder's
-        // live transcript — we no longer need history past the
-        // tail. `LectureRecorder.committedTranscript` keeps the
-        // full transcript internally so the final m4a-level
-        // refinement still has the entire text.
-        dictationRecorder?.liveTranscript = split.tail
-    }
-
-    /// Split `text` at the last sentence boundary before `cutoff`.
-    /// If no sentence-ending punctuation is found within the window,
-    /// hard-break at `cutoff` rather than block continuation.
-    private func sentenceBoundarySplit(
-        _ text: String,
-        before cutoff: Int
-    ) -> (head: String, tail: String)? {
-        let bounded = text.prefix(cutoff)
-        let pattern = "[.!?]\\s+"
-        let range = bounded.range(
-            of: pattern,
-            options: [.regularExpression, .backwards]
-        )
-        if let range {
-            // Include the punctuation in the head; tail starts at
-            // the first non-whitespace character after.
-            let head = String(text[..<range.upperBound])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let tail = String(text[range.upperBound...])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !head.isEmpty else { return nil }
-            return (head, tail)
-        }
-        // No sentence boundary — hard break at cutoff.
-        let head = String(text.prefix(cutoff))
-        let tail = String(text.dropFirst(cutoff))
-        return (head, tail)
     }
 
     // MARK: - Stop

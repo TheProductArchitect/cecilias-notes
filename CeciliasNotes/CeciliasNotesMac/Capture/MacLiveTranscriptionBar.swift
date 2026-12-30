@@ -4,6 +4,7 @@ import SwiftUI
 /// words appear immediately while the page block updates in parallel.
 struct MacLiveTranscriptionBar: View {
     @ObservedObject var session: MacRecordingSession = .shared
+    @ObservedObject private var feed = MacRecordingSession.shared.feed
     @Environment(\.theme) private var theme
     @State private var pulsing = false
 
@@ -39,7 +40,7 @@ struct MacLiveTranscriptionBar: View {
                 .textCase(.uppercase)
                 .foregroundStyle(theme.recessiveTertiary)
 
-            Text(formatElapsed(session.elapsedSeconds))
+            Text(formatElapsed(feed.elapsedSeconds))
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(theme.foregroundMuted)
 
@@ -83,8 +84,8 @@ struct MacLiveTranscriptionBar: View {
         ScrollView {
             Text(displayTranscript)
                 .font(.system(size: 14))
-                .foregroundStyle(session.liveTranscript.isEmpty ? theme.recessiveTertiary : theme.foreground)
-                .italic(session.liveTranscript.isEmpty)
+                .foregroundStyle(feed.liveTranscript.isEmpty ? theme.recessiveTertiary : theme.foreground)
+                .italic(feed.liveTranscript.isEmpty)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
@@ -92,9 +93,9 @@ struct MacLiveTranscriptionBar: View {
     }
 
     private var displayTranscript: String {
-        session.liveTranscript.isEmpty
+        feed.liveTranscript.isEmpty
             ? "Listening… speak naturally and your notes will appear here."
-            : session.liveTranscript
+            : feed.liveTranscript
     }
 
     private func formatElapsed(_ seconds: Double) -> String {
