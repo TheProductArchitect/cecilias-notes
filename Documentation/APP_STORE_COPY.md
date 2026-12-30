@@ -116,7 +116,8 @@ notes,notebook,handwriting,apple pencil,pdf,quiz,dictation,study,ipad,ai,mcp,age
 For version 3.1:
 ```
 • Notes added by AI agents never overwrite your drawings, pages or titles
-• The editor menu stays responsive while you record a voice note
+• Deleted notebooks and pages stay deleted
+• The editor menu opens right away, also while you record a voice note
 • Search finds typed, dictated and sticky-note text
 • Restoring from Trash, duplicating and exporting page ranges are more reliable
 • Widgets work on iOS 17.6 and later
