@@ -608,6 +608,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
         private nonisolated(unsafe) var pixelEraserObserver: NSObjectProtocol?
         private nonisolated(unsafe) var imageHandoffObserver: NSObjectProtocol?
         private nonisolated(unsafe) var strokeRewriteObserver: NSObjectProtocol?
+        private nonisolated(unsafe) var elementDragObserver: NSObjectProtocol?
         private nonisolated(unsafe) var liveInkObserver: NSObjectProtocol?
 
         // MARK: Live-ink state (ephemeral peer preview, protocol v2.4)
@@ -727,6 +728,12 @@ struct ContinuousCanvasView: UIViewRepresentable {
                     )
                 }
             }
+            self.elementDragObserver = NotificationCenter.default.addObserver(
+                forName: .pageElementDragBegan, object: nil, queue: .main
+            ) { [weak self] note in
+                guard let pageId = note.userInfo?["pageId"] as? UUID else { return }
+                MainActor.assumeIsolated { self?.raisePaper(ofPage: pageId) }
+            }
             self.strokeRewriteObserver = NotificationCenter.default.addObserver(
                 forName: .strokeContentRewritten,
                 object: nil,
@@ -734,8 +741,15 @@ struct ContinuousCanvasView: UIViewRepresentable {
             ) { [weak self] note in
                 guard let pageIds = note.userInfo?["pageIds"] as? [UUID] else { return }
                 MainActor.assumeIsolated {
-                    self?.cancelPendingSaves(forPageIds: pageIds)
-                    self?.reloadCanvases(forPageIds: pageIds)
+                    guard let self else { return }
+                    self.cancelPendingSaves(forPageIds: pageIds)
+                    // The stored ink is the newest: a canvas still marked
+                    // unsaved would skip the reload and later save its old
+                    // ink over it.
+                    for i in self.hosts.indices where pageIds.contains(self.hosts[i].pageId) {
+                        self.hosts[i].isDirty = false
+                    }
+                    self.reloadCanvases(forPageIds: pageIds)
                 }
             }
             // Live ink from a paired same-household peer (protocol
@@ -787,6 +801,9 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 NotificationCenter.default.removeObserver(token)
             }
             if let token = imageHandoffObserver {
+                NotificationCenter.default.removeObserver(token)
+            }
+            if let token = elementDragObserver {
                 NotificationCenter.default.removeObserver(token)
             }
             if let token = strokeRewriteObserver {
@@ -919,7 +936,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 if host.isDirty,
                    let canvas = host.canvasView,
                    let page   = page(for: host.pageId) {
-                    viewModel.savePage(page, drawing: canvas.drawing)
+                    viewModel.savePage(page, drawing: canvas.inkToSave)
                 }
                 host.saveTask?.cancel()
                 host.strokeDecodeTask?.cancel()
@@ -1185,23 +1202,21 @@ struct ContinuousCanvasView: UIViewRepresentable {
             )
         }
 
-        /// Refresh the single active-page overlay when tool / canvas
-        /// inputs change without remounting the hosting controller.
-        func refreshActivePageOverlayInputs() {
-            guard let activeId = lastActivePageId,
-                  let i = hosts.firstIndex(where: { $0.pageId == activeId }),
-                  let overlaysHost = hosts[i].overlaysHost,
-                  let page = page(for: activeId) else { return }
-            let inputs = overlayInputs(for: activeId)
-            if overlaysHost.rootView.overlayInputs == inputs { return }
-            let pageCS = PageCoordinateSpace(baseSize: page.pageSize.pointSize)
-            overlaysHost.rootView = PageOverlaysContainer(
-                viewModel: viewModel,
-                pageId: activeId,
-                notebookId: viewModel.notebook.id,
-                coordinateSpace: pageCS,
-                overlayInputs: inputs
-            )
+        /// Tell every loaded page about a new tool or canvas. Several pages
+        /// can be on screen, and a tap must work the same on each.
+        func refreshOverlayInputs() {
+            for host in hosts {
+                guard let overlaysHost = host.overlaysHost, let page = page(for: host.pageId) else { continue }
+                let inputs = overlayInputs(for: host.pageId)
+                if overlaysHost.rootView.overlayInputs == inputs { continue }
+                overlaysHost.rootView = PageOverlaysContainer(
+                    viewModel: viewModel,
+                    pageId: host.pageId,
+                    notebookId: viewModel.notebook.id,
+                    coordinateSpace: PageCoordinateSpace(baseSize: page.pageSize.pointSize),
+                    overlayInputs: inputs
+                )
+            }
         }
 
         private func ensureOverlaysMounted(at i: Int) {
@@ -1241,7 +1256,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 if hosts[i].isDirty,
                    let canvas = hosts[i].canvasView,
                    let page   = page(for: hosts[i].pageId) {
-                    viewModel.savePage(page, drawing: canvas.drawing)
+                    viewModel.savePage(page, drawing: canvas.inkToSave)
                 }
                 hosts[i].saveTask?.cancel()
                 hosts[i].canvasView?.removeFromSuperview()
@@ -1469,79 +1484,52 @@ struct ContinuousCanvasView: UIViewRepresentable {
         /// element's pageId + page relationship + normalizedY for
         /// the destination page's frame. SwiftData change
         /// notifications repaint both overlays automatically.
+        /// Put the other pages' paper behind this page's, so an element
+        /// dragged over the edge stays visible. The dragged view itself is
+        /// not moved, which would cancel the drag.
+        private func raisePaper(ofPage pageId: UUID) {
+            guard let contentView,
+                  let mine = hosts.first(where: { $0.pageId == pageId })?.renderer else { return }
+            for host in hosts where host.renderer !== mine {
+                contentView.insertSubview(host.renderer, belowSubview: mine)
+            }
+        }
+
         func handleImageCrossPageHandoff(
             elementId: UUID,
             sourcePageId: UUID,
             proposedNormX proposedX: Double,
             proposedNormY proposedY: Double
         ) {
-            // 1. Resolve the source page host to translate proposed
-            //    normalised coords into content-view (continuous-
-            //    scroll) coordinates.
             guard let source = hosts.first(where: { $0.pageId == sourcePageId }) else { return }
-            let pointInContent = CGPoint(
-                x: source.frame.minX + CGFloat(proposedX)  * source.frame.width,
-                y: source.frame.minY + CGFloat(proposedY)  * source.frame.height
-            )
-
-            // 2. Resolve the destination page. Strict containment when
-            //    the projected Y lands inside a page; a magnetic
-            //    nearest-edge fallback when it lands in the inter-page
-            //    gutter or past the first/last page (see
-            //    `MagneticSnapMath.resolveCrossPage`). Horizontal
-            //    containment is a softer match — page widths can
-            //    differ in mixed-size notebooks — so only Y drives the
-            //    band search.
-            let bands = hosts.enumerated().map {
-                MagneticSnapMath.PageBand(index: $0.offset,
-                                          minY: $0.element.frame.minY,
-                                          maxY: $0.element.frame.maxY)
-            }
-            guard let resolved = MagneticSnapMath.resolveCrossPage(
-                pointY: pointInContent.y, bands: bands
-            ) else { return }
-            let dest = hosts[resolved.band.index]
-            let snapEdge = resolved.edge
-            // A same-page result is only meaningful when we're snapping
-            // to an edge (dragged off the page but the nearest edge is
-            // still this page — e.g. no next page exists). A same-page
-            // hit with no snap means the drop was already in-bounds and
-            // the caller mishandled it; ignore to preserve prior
-            // behaviour.
-            guard dest.pageId != sourcePageId || snapEdge != nil else { return }
-
-            // 3. Compute the destination-page normalised coords.
-            //    Clamp X within [0, 1 - elementW] and Y within
-            //    [0, 1 - elementH] once we know the element's size.
             let ctx = StorageService.shared.context
             let descriptor = FetchDescriptor<PageElement>(
                 predicate: #Predicate<PageElement> { $0.id == elementId }
             )
             guard let element = (try? ctx.fetch(descriptor))?.first else { return }
-            let destNormX = max(
-                0,
-                min(
-                    1 - element.normalizedWidth,
-                    Double((pointInContent.x - dest.frame.minX) / dest.frame.width)
-                )
-            )
-            let destNormY: Double
-            switch snapEdge {
-            case .top:
-                // Beginning of the destination page.
-                destNormY = 0
-            case .bottom:
-                // End of the destination page (fully on-page).
-                destNormY = max(0, 1 - element.normalizedHeight)
-            case nil:
-                destNormY = max(
-                    0,
-                    min(
-                        1 - element.normalizedHeight,
-                        Double((pointInContent.y - dest.frame.minY) / dest.frame.height)
-                    )
-                )
+
+            // The page under the element's centre gets it, exactly where
+            // it was dropped, moved only as far as needed to fit.
+            let x = source.frame.minX + CGFloat(proposedX) * source.frame.width
+            let y = source.frame.minY + CGFloat(proposedY) * source.frame.height
+            let height = CGFloat(element.normalizedHeight) * source.frame.height
+            let bands = hosts.enumerated().map {
+                MagneticSnapMath.PageBand(index: $0.offset,
+                                          minY: $0.element.frame.minY,
+                                          maxY: $0.element.frame.maxY)
             }
+            guard let band = MagneticSnapMath.page(atCentre: y + height / 2, bands: bands) else { return }
+            let dest = hosts[band.index]
+            let before = LassoTransformUndo.capture(elementIds: [elementId], context: ctx)
+            if dest.pageId != sourcePageId {
+                // Same size on a page with another format.
+                element.normalizedWidth = min(1, element.normalizedWidth * Double(source.frame.width / dest.frame.width))
+                element.normalizedHeight = min(1, element.normalizedHeight * Double(source.frame.height / dest.frame.height))
+            }
+            let destNormX = max(0, min(1 - element.normalizedWidth,
+                                       Double((x - dest.frame.minX) / dest.frame.width)))
+            let destNormY = max(0, min(1 - element.normalizedHeight,
+                                       Double((y - dest.frame.minY) / dest.frame.height)))
 
             element.pageId      = dest.pageId
             element.normalizedX = destNormX
@@ -1560,6 +1548,14 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 dlog("[CrossPage] handoff SAVE FAILED elementId=\(elementId) sourcePage=\(sourcePageId) destPage=\(dest.pageId): \(error)")
                 #endif
             }
+
+            StrokeCommit.stampPage(pageId: sourcePageId, context: ctx)
+            StrokeCommit.stampPage(pageId: dest.pageId, context: ctx)
+            LassoTransformUndo.register(
+                before: before,
+                after: LassoTransformUndo.capture(elementIds: [elementId], context: ctx),
+                actionName: "Move"
+            )
 
             // SwiftData saves on the main context don't drive the
             // overlays here — each per-kind overlay uses a manual
@@ -1595,6 +1591,10 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 NotificationCenter.default.post(name: .shapeElementsChanged, object: nil, userInfo: userInfo)
             case .stickyNote:
                 NotificationCenter.default.post(name: .stickyNotesChanged, object: nil, userInfo: userInfo)
+            case .text:
+                NotificationCenter.default.post(name: .textElementsChanged, object: nil, userInfo: userInfo)
+            case .audio:
+                NotificationCenter.default.post(name: .audioElementsChanged, object: nil, userInfo: userInfo)
             default:
                 break
             }
@@ -1942,11 +1942,6 @@ struct ContinuousCanvasView: UIViewRepresentable {
             // shifted rendered strokes. See
             // `Documentation/MEDIA_SUBSYSTEM_AUDIT.md` §6.D.
             let canvas = CeciliasNotesPKCanvasView(frame: frame)
-            // Reinject the session-stable per-page undo manager BEFORE
-            // any stroke or element op can register into it. A fresh
-            // manager per mount would wipe LIFO history every time the
-            // page left and re-entered the warm band.
-            canvas.pageUndoManager = viewModel.undoManager(forPage: pageId)
             canvas.delegate = self
             canvas.backgroundColor = .clear
             canvas.isOpaque = false
@@ -1972,9 +1967,9 @@ struct ContinuousCanvasView: UIViewRepresentable {
             // time an inked page crossed the warm band while
             // scrolling.
             if let cached = StrokeCache.shared.drawing(forPage: pageId) {
-                applyDrawingProgrammatically { canvas.drawing = cached }
+                applyInk(cached, to: canvas)
             } else {
-                applyDrawingProgrammatically { canvas.drawing = PKDrawing() }
+                applyInk(PKDrawing(), to: canvas)
                 hosts[i].strokeDecodeTask?.cancel()
                 hosts[i].strokeDecodeGeneration &+= 1
                 let generation = hosts[i].strokeDecodeGeneration
@@ -1992,16 +1987,22 @@ struct ContinuousCanvasView: UIViewRepresentable {
                             .strokeContent?.strokeData,
                           !data.isEmpty,
                           let drawing = try? PKDrawing(data: data) else { return }
+                    while await self.isStrokeInProgress {
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
                     await MainActor.run { [weak self, weak canvas] in
                         guard let self, let canvas,
                               i < self.hosts.count,
                               self.hosts[i].strokeDecodeGeneration == generation,
-                              !self.hosts[i].isDirty,
                               self.hosts[i].canvasView === canvas,
                               canvas.superview != nil
                         else { return }
+                        // Ink drawn while the page was loading goes on top
+                        // of what was there; it must not replace it.
+                        let drawing = self.hosts[i].isDirty
+                            ? PKDrawing(strokes: drawing.strokes + canvas.drawing.strokes) : drawing
                         dlog("[Canvas] drawing APPLIED (mount decode) page=\(pageId.uuidString.prefix(8)) strokes=\(drawing.strokes.count)")
-                        self.applyDrawingProgrammatically { canvas.drawing = drawing }
+                        self.applyInk(drawing, to: canvas)
                         StrokeCache.shared.cache(drawing, forPage: pageId)
                         self.clearLiveInkIfSuperseded(
                             pageId: pageId, durableStrokeCount: drawing.strokes.count
@@ -2087,7 +2088,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
             // primary ownership of `viewModel.canvasView`.
             if hosts[i].pageId == lastActivePageId {
                 viewModel.canvasView = canvas
-                refreshActivePageOverlayInputs()
+                refreshOverlayInputs()
             }
         }
 
@@ -2096,7 +2097,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
             let pageId = hosts[i].pageId
             dlog("[Canvas] unmount idx=\(i) page=\(pageId.uuidString.prefix(8)) deferSave=\(deferStorageSave)")
             if hosts[i].isDirty {
-                let drawing = canvas.drawing
+                let drawing = canvas.inkToSave
                 StrokeCache.shared.cache(drawing, forPage: pageId)
                 hosts[i].isDirty = false
                 if deferStorageSave {
@@ -2131,7 +2132,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 if let i = hosts.firstIndex(where: { $0.pageId == pageId }),
                    let canvas = hosts[i].canvasView {
                     if hosts[i].isDirty, let page = page(for: pageId) {
-                        let live = canvas.drawing
+                        let live = canvas.inkToSave
                         StrokeCache.shared.cache(live, forPage: pageId)
                         viewModel.savePageAsync(page, drawing: live)
                         hosts[i].isDirty = false
@@ -2258,7 +2259,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
             for h in hosts {
                 if let canvas = h.canvasView { applyTool(tool, to: canvas) }
             }
-            refreshActivePageOverlayInputs()
+            refreshOverlayInputs()
         }
 
         func applyDrawingPolicyToAll(fingerDraws: Bool) {
@@ -2380,6 +2381,12 @@ struct ContinuousCanvasView: UIViewRepresentable {
             viewModel.canvasFlushAllHandler = { [weak self] in
                 self?.flushAllDirty()
             }
+            viewModel.showInkHandler = { [weak self] pageId, drawing in
+                self?.showInk(drawing, forPage: pageId)
+            }
+            viewModel.hideStrokesHandler = { [weak self] pageId, indices in
+                self?.hideStrokes(indices, onPage: pageId)
+            }
             viewModel.canvasForPageHandler = { [weak self] pageId in
                 self?.hosts.first(where: { $0.pageId == pageId })?.canvasView
             }
@@ -2389,6 +2396,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
         }
 
         private func cancelPendingSaves(forPageIds pageIds: [UUID]) {
+            viewModel.dropInkSaves(forPageIds: pageIds)
             for pid in pageIds {
                 guard let i = hosts.firstIndex(where: { $0.pageId == pid }) else { continue }
                 hosts[i].saveTask?.cancel()
@@ -2397,11 +2405,12 @@ struct ContinuousCanvasView: UIViewRepresentable {
         }
 
         func flushAllDirty() {
+            viewModel.finishSavingInk()
             for i in hosts.indices {
                 guard hosts[i].isDirty,
                       let canvas = hosts[i].canvasView,
                       let page   = page(for: hosts[i].pageId) else { continue }
-                viewModel.savePage(page, drawing: canvas.drawing)
+                viewModel.savePage(page, drawing: canvas.inkToSave)
                 hosts[i].isDirty = false
                 hosts[i].saveTask?.cancel()
                 hosts[i].saveTask = nil
@@ -2428,18 +2437,18 @@ struct ContinuousCanvasView: UIViewRepresentable {
                 hosts[i].isDirty = false
                 if let cached = StrokeCache.shared.drawing(forPage: pid) {
                     dlog("[Canvas] drawing APPLIED (reload cache) page=\(pid.uuidString.prefix(8)) strokes=\(cached.strokes.count)")
-                    applyDrawingProgrammatically { canvas.drawing = cached }
+                    applyInk(cached, to: canvas)
                     clearLiveInkIfSuperseded(pageId: pid, durableStrokeCount: cached.strokes.count)
                 } else if let page = page(for: pid),
                           let data = StorageService.shared.strokeData(for: page),
                           let drawing = try? PKDrawing(data: data) {
                     dlog("[Canvas] drawing APPLIED (reload fetch) page=\(pid.uuidString.prefix(8)) strokes=\(drawing.strokes.count)")
-                    applyDrawingProgrammatically { canvas.drawing = drawing }
+                    applyInk(drawing, to: canvas)
                     StrokeCache.shared.cache(drawing, forPage: pid)
                     clearLiveInkIfSuperseded(pageId: pid, durableStrokeCount: drawing.strokes.count)
                 } else {
                     dlog("[Canvas] drawing APPLIED (reload EMPTY) page=\(pid.uuidString.prefix(8))")
-                    applyDrawingProgrammatically { canvas.drawing = PKDrawing() }
+                    applyInk(PKDrawing(), to: canvas)
                 }
             }
         }
@@ -2855,13 +2864,64 @@ struct ContinuousCanvasView: UIViewRepresentable {
         /// genuinely changed and must save + stream.
         private var programmaticDrawingApplyDepth = 0
 
-        /// Wrap every store-derived `canvas.drawing =` assignment.
+        /// Every store-derived `canvas.drawing =` assignment goes through here.
         /// The delegate callback fires synchronously inside the
         /// setter, so the depth guard brackets it cleanly.
-        private func applyDrawingProgrammatically(_ body: () -> Void) {
+        private func applyInk(_ drawing: PKDrawing, to canvas: PKCanvasView) {
             programmaticDrawingApplyDepth += 1
-            body()
+            // PencilKit does not redraw a stroke when only its position
+            // changed (lasso moves and their undo), so clear it first.
+            if EditHistory.movesStrokes(from: canvas.drawing, to: drawing) {
+                canvas.drawing = PKDrawing()
+            }
+            canvas.drawing = drawing
             programmaticDrawingApplyDepth -= 1
+            if let canvas = canvas as? CeciliasNotesPKCanvasView {
+                canvas.knownInk = drawing
+                canvas.showsPartialInk = false
+                if !isStrokeInProgress { canvas.hasUserInput = false }
+            }
+        }
+
+        /// Add the user's latest ink change to the undo list.
+        private func recordInkChange(on canvasView: PKCanvasView, pageId: UUID) {
+            guard let canvas = canvasView as? CeciliasNotesPKCanvasView else { return }
+            let before = canvas.knownInk
+            let after = canvas.drawing
+            guard before != after else { return }
+            canvas.knownInk = after
+            EditHistory.recordInk(
+                pageId: pageId, before: before, after: after, in: viewModel.history,
+                currentInk: { [weak viewModel] in viewModel?.currentInk(forPage: $0) ?? PKDrawing() },
+                restore: { [weak viewModel] in viewModel?.restoreInk($1, forPage: $0) }
+            )
+            // The lasso remembers strokes by position in the drawing.
+            if LassoSelectionState.shared.partialStrokeSelections.isEmpty == false {
+                LassoSelectionState.shared.clear()
+            }
+        }
+
+        private func showInk(_ drawing: PKDrawing, forPage pageId: UUID) {
+            cancelPendingSaves(forPageIds: [pageId])
+            guard let i = hosts.firstIndex(where: { $0.pageId == pageId }),
+                  let canvas = hosts[i].canvasView else { return }
+            hosts[i].strokeDecodeTask?.cancel()
+            hosts[i].isDirty = false
+            applyInk(drawing, to: canvas)
+        }
+
+        private func hideStrokes(_ indices: Set<Int>?, onPage pageId: UUID) {
+            guard let canvas = hosts.first(where: { $0.pageId == pageId })?
+                .canvasView as? CeciliasNotesPKCanvasView else { return }
+            guard let indices else {
+                if canvas.showsPartialInk { applyInk(canvas.knownInk, to: canvas) }
+                return
+            }
+            let all = canvas.knownInk
+            let rest = all.strokes.enumerated().filter { !indices.contains($0.offset) }.map(\.element)
+            applyInk(PKDrawing(strokes: rest), to: canvas)
+            canvas.knownInk = all
+            canvas.showsPartialInk = true
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -2869,12 +2929,18 @@ struct ContinuousCanvasView: UIViewRepresentable {
             // hint, or stream — only USER ink proceeds past here.
             guard programmaticDrawingApplyDepth == 0 else { return }
             guard let i = hosts.firstIndex(where: { $0.canvasView === canvasView }) else { return }
+            if let canvas = canvasView as? CeciliasNotesPKCanvasView,
+               !canvas.hasUserInput || canvas.showsPartialInk { return }
             let pageId = hosts[i].pageId
             // Live-ink stream to paired same-household peers — a
             // cheap no-op when none are connected. Runs BEFORE the
             // dirty bookkeeping so a peer sees the stroke on the
             // same beat the save debounce starts.
             broadcastLiveInkIfPeered(pageId: pageId, canvas: canvasView)
+            // One undo step per eraser pass, however many strokes it hits.
+            if !(isStrokeInProgress && canvasView.tool is PKEraserTool) {
+                recordInkChange(on: canvasView, pageId: pageId)
+            }
             hosts[i].isDirty = true
             hosts[i].saveTask?.cancel()
             hosts[i].saveTask = Task { [weak self] in
@@ -2888,7 +2954,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
                     // Async: this fires every ~1.2 s while the user
                     // draws — encoding the full drawing on main here
                     // was the "ANR from just ink strokes" report.
-                    self.viewModel.savePageAsync(page, drawing: canvas.drawing)
+                    self.viewModel.savePageAsync(page, drawing: canvas.inkToSave)
                     self.hosts[idx].isDirty = false
                 }
             }
@@ -2896,6 +2962,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
 
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
             isStrokeInProgress = true
+            (canvasView as? CeciliasNotesPKCanvasView)?.hasUserInput = true
             // Notify the redesigned header's state machine so it can
             // slide out of the way as soon as drawing begins (or, if
             // it was manually revealed, arm the 2-second grace re-hide).
@@ -2907,6 +2974,9 @@ struct ContinuousCanvasView: UIViewRepresentable {
             let hostPageId = hosts.first(where: { $0.canvasView === canvasView })?.pageId
             if hostPageId == lastActivePageId {
                 viewModel.canvasView = canvasView
+            }
+            if canvasView.tool is PKEraserTool, let hostPageId {
+                recordInkChange(on: canvasView, pageId: hostPageId)
             }
             viewModel.handleStrokeEnded(on: canvasView, pageId: hostPageId)
             considerAutoAddAfterStroke(on: canvasView)

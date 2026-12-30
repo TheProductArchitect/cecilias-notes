@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -42,6 +43,7 @@ enum PersonalIdentity {
         let existing = suite?.string(forKey: appGroupNameKey) ?? ""
         guard existing != resolved else { return }
         suite?.set(resolved, forKey: appGroupNameKey)
+        publishNameToCloud(resolved)
         #if DEBUG
         dlog("[PersonalIdentity] mirror → \(appGroupSuite)/\(appGroupNameKey) = \"\(resolved)\"")
         #endif
@@ -55,6 +57,62 @@ enum PersonalIdentity {
         #if canImport(WidgetKit) && !os(macOS)
         WidgetCenter.shared.reloadAllTimelines()
         #endif
+    }
+}
+
+// MARK: - Name shared between the user's devices
+
+extension PersonalIdentity {
+    private static let cloudNameKey = "user.displayName"
+
+    /// Off in tests and when the user turned iCloud sync off.
+    private static var usesCloud: Bool {
+        let info = ProcessInfo.processInfo
+        return !info.arguments.contains("-uiTesting")
+            && info.environment["XCTestConfigurationFilePath"] == nil
+            && info.environment["XCTestBundlePath"] == nil
+            && !UserDefaults.standard.bool(forKey: ModelContainer.swiftDataCloudKitDisabledKey)
+    }
+
+    /// The user cleared their name in Settings.
+    static func removeNameFromCloud() {
+        guard usesCloud else { return }
+        NSUbiquitousKeyValueStore.default.removeObject(forKey: cloudNameKey)
+    }
+
+    /// Call at launch: fetches the name chosen on another device, or
+    /// shares this device's name if there is none yet.
+    static func startCloudSync() {
+        guard usesCloud else { return }
+        NSUbiquitousKeyValueStore.default.synchronize()
+        if cloudName == nil, let name = UserDefaults.standard.string(forKey: nameKey) {
+            publishNameToCloud(name)
+        }
+    }
+
+    private static func publishNameToCloud(_ name: String) {
+        guard usesCloud, !name.isEmpty,
+              NSUbiquitousKeyValueStore.default.string(forKey: cloudNameKey) != name else { return }
+        NSUbiquitousKeyValueStore.default.set(name, forKey: cloudNameKey)
+    }
+
+    private static var cloudName: String? {
+        guard usesCloud,
+              let name = NSUbiquitousKeyValueStore.default.string(forKey: cloudNameKey),
+              case .accept(let accepted) = validateName(name) else { return nil }
+        return accepted
+    }
+
+    /// Set this device up with the name from the user's other device.
+    /// Returns false when there is none, or this device already has one.
+    @discardableResult
+    static func adoptCloudName() -> Bool {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: onboardingCompletedKey), let name = cloudName else { return false }
+        defaults.set(name, forKey: nameKey)
+        defaults.set(true, forKey: onboardingCompletedKey)
+        mirrorNameToAppGroup(name)
+        return true
     }
 }
 

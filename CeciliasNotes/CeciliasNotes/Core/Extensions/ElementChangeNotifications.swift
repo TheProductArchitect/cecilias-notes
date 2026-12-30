@@ -31,6 +31,10 @@ extension Notification.Name {
     /// hint, not a payload.
     static let highlightElementsChanged = Notification.Name("highlightElementsChanged")
 
+    /// An element is being dragged and may cross onto another page.
+    /// `userInfo["pageId"]` is the page it comes from.
+    static let pageElementDragBegan = Notification.Name("pageElementDragBegan")
+
     /// Posted by `LassoGroupOps` (and trash restore of stroke
     /// elements) after any operation rewrites
     /// `StrokeContent.strokeData` or soft-deletes a whole stroke

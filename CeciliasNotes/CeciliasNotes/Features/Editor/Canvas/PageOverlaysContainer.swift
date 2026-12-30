@@ -37,6 +37,12 @@ import SwiftUI
 /// separate host mounted behind this container inside the renderer.
 struct PageOverlaysContainer: View {
 
+    /// Coordinate space of the page. Drags that move an element must be
+    /// measured in it: in the element's own space the origin moves with
+    /// the finger and the element shakes, and in screen points it runs
+    /// ahead of the finger when zoomed in.
+    static let dragSpace = "page"
+
     /// Non-observing reference — overlays must not re-render on
     /// unrelated `@Published` churn (zoom ticks, header state,
     /// recording session). Tool/canvas inputs arrive via
@@ -145,6 +151,7 @@ struct PageOverlaysContainer: View {
                 .equatable()
             }
         }
+        .coordinateSpace(name: Self.dragSpace)
         .frame(
             width: coordinateSpace.baseSize.width,
             height: coordinateSpace.baseSize.height,

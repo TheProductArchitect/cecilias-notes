@@ -15,8 +15,8 @@ struct StickyTextEditor: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UITextView {
-        let tv = UITextView()
+    func makeUIView(context: Context) -> FocusingTextView {
+        let tv = FocusingTextView()
         tv.delegate                  = context.coordinator
         tv.backgroundColor           = .clear
         tv.isScrollEnabled           = true
@@ -37,7 +37,7 @@ struct StickyTextEditor: UIViewRepresentable {
         return tv
     }
 
-    func updateUIView(_ tv: UITextView, context: Context) {
+    func updateUIView(_ tv: FocusingTextView, context: Context) {
         // Skip the reassignment while first responder — see
         // `TextEditorRepresentable.updateUIView`. Overwriting
         // `tv.text` mid-dictation cancels the dictation session and
@@ -47,11 +47,7 @@ struct StickyTextEditor: UIViewRepresentable {
         }
         applyStyle(to: tv)
 
-        if isEditing && !tv.isFirstResponder {
-            DispatchQueue.main.async { tv.becomeFirstResponder() }
-        } else if !isEditing && tv.isFirstResponder {
-            DispatchQueue.main.async { tv.resignFirstResponder() }
-        }
+        tv.wantsFocus = isEditing && DeviceCapabilities.canMutate
     }
 
     private func applyStyle(to tv: UITextView) {
@@ -87,6 +83,7 @@ struct StickyTextEditor: UIViewRepresentable {
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            (textView as? FocusingTextView)?.wantsFocus = false
             if parent.isEditing {
                 DispatchQueue.main.async { self.parent.isEditing = false }
             }

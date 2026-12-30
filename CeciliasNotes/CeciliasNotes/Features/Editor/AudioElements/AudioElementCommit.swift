@@ -92,13 +92,16 @@ enum AudioElementCommit {
     static func updateTranscript(
         contentId: UUID,
         transcript: String,
-        timingMap: TimingMap? = nil
+        timingMap: TimingMap? = nil,
+        keepsFuller: Bool = false
     ) {
         let context = StorageService.shared.context
         let descriptor = FetchDescriptor<AudioContent>(
             predicate: #Predicate { $0.id == contentId }
         )
         guard let content = try? context.fetch(descriptor).first else { return }
+        func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+        if keepsFuller, wordCount(transcript) * 5 < wordCount(content.transcript) * 3 { return }
         content.transcript = transcript
         if let timingMap { content.timingMap = timingMap }
         content.updatedAt = Date()

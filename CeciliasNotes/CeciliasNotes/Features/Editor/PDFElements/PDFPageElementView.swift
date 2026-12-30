@@ -203,7 +203,7 @@ struct PDFPageElementView: View {
     // MARK: - Gestures
 
     private var pageDragGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
+        DragGesture(minimumDistance: 2, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
             .onChanged { value in
                 dragOffset = value.translation
             }
@@ -234,7 +234,7 @@ struct PDFPageElementView: View {
     }
 
     private func resizeGesture(for corner: Corner) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
             .onChanged { value in
                 resizeDelta = ResizeDelta(corner: corner, translation: value.translation)
             }

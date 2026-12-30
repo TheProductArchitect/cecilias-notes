@@ -179,7 +179,7 @@ extension ModelContainer {
         // preference durably. A single dirty launch isn't enough —
         // a one-off force-quit during normal use shouldn't downgrade
         // sync. Two in a row means the recovery path is needed.
-        let dirtyCountKey = "ceciliasnotes.swiftdata.dirtyLaunchStreak"
+        let dirtyCountKey = dirtyLaunchStreakKey
         let dirtyStreak = UserDefaults.standard.integer(forKey: dirtyCountKey)
         let autoFallback = dirtyStreak >= 2
         // Bump the streak now — when launch completes cleanly the
@@ -189,7 +189,9 @@ extension ModelContainer {
         // streak at 1. A subsequent crashed-test can then push it to 2,
         // triggering the CloudKit auto-fallback on a real user's launch.
         if !isUITesting {
-            UserDefaults.standard.set(dirtyStreak + 1, forKey: dirtyCountKey)
+            // After one launch without iCloud, start over: sync must never
+            // stay off by itself.
+            UserDefaults.standard.set(autoFallback ? 0 : dirtyStreak + 1, forKey: dirtyCountKey)
         }
 
         if isUITesting || disabledByUser || autoFallback {

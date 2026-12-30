@@ -266,7 +266,6 @@ struct ShapeElementsOverlayView: View, Equatable {
         PageElementUndo.registerCreate(
             elementId: element.id,
             kind: .shape,
-            canvas: inputs.canvasView,
             actionName: "Create Shape"
         )
         // Auto-add a fresh page if this shape just landed in the

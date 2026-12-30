@@ -171,7 +171,6 @@ struct HighlightElementsOverlayView: View, Equatable {
             PageElementUndo.registerDelete(
                 elementId: element.id,
                 kind: .highlight,
-                canvas: inputs.canvasView,
                 actionName: "Delete Highlight"
             )
             element.deletedAt = now
@@ -189,14 +188,13 @@ struct HighlightElementsOverlayView: View, Equatable {
         let contents = (try? context.fetch(descriptor)) ?? []
         // One grouped undo step restores the whole multi-line
         // highlight, matching how it was created.
-        let undoManager = inputs.canvasView?.undoManager
+        let undoManager = EditHistory.current
         undoManager?.beginUndoGrouping()
         for content in contents {
             guard let el = content.element else { continue }
             PageElementUndo.registerDelete(
                 elementId: el.id,
                 kind: .highlight,
-                canvas: inputs.canvasView,
                 actionName: "Delete Highlight"
             )
             el.deletedAt = now

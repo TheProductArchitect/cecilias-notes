@@ -75,44 +75,11 @@ final class MagneticSnapMathTests: XCTestCase {
         ]
     }
 
-    func test_resolveCrossPage_insidePage_returnsThatPageNoSnap() {
-        let r = MagneticSnapMath.resolveCrossPage(pointY: 1500, bands: threePages)
-        XCTAssertEqual(r?.band.index, 1)
-        XCTAssertNil(r?.edge, "A drop inside a page keeps the free in-page fraction")
-    }
-
-    func test_resolveCrossPage_gutterNearerLowerPage_snapsToNextBeginning() {
-        // Point at 1030 sits in the gutter (1000…1040), 30pt below
-        // page 0's end and 10pt above page 1's beginning → nearer the
-        // beginning of page 1.
-        let r = MagneticSnapMath.resolveCrossPage(pointY: 1030, bands: threePages)
-        XCTAssertEqual(r?.band.index, 1)
-        XCTAssertEqual(r?.edge, .top, "Nearest edge is the next page's beginning")
-    }
-
-    func test_resolveCrossPage_gutterNearerUpperPage_snapsToCurrentEnd() {
-        // Point at 1010 sits in the gutter, 10pt below page 0's end and
-        // 30pt above page 1 → nearer the END of page 0.
-        let r = MagneticSnapMath.resolveCrossPage(pointY: 1010, bands: threePages)
-        XCTAssertEqual(r?.band.index, 0)
-        XCTAssertEqual(r?.edge, .bottom, "Nearest edge is the current page's end")
-    }
-
-    func test_resolveCrossPage_droppedAboveFirstPage_snapsToFirstBeginning() {
-        let r = MagneticSnapMath.resolveCrossPage(pointY: -500, bands: threePages)
-        XCTAssertEqual(r?.band.index, 0)
-        XCTAssertEqual(r?.edge, .top)
-    }
-
-    func test_resolveCrossPage_droppedBelowLastPage_snapsToLastEnd() {
-        // Past the bottom of the whole document → stick to the end of
-        // the last page rather than reverting to origin.
-        let r = MagneticSnapMath.resolveCrossPage(pointY: 5000, bands: threePages)
-        XCTAssertEqual(r?.band.index, 2)
-        XCTAssertEqual(r?.edge, .bottom)
-    }
-
-    func test_resolveCrossPage_noBands_returnsNil() {
-        XCTAssertNil(MagneticSnapMath.resolveCrossPage(pointY: 100, bands: []))
+    func test_droppedElement_goesToThePageUnderItsCentre() {
+        let expected: [(CGFloat, Int)] = [(990, 0), (1010, 0), (1030, 1), (1050, 1), (1500, 1), (-500, 0), (5000, 2)]
+        for (centre, page) in expected {
+            XCTAssertEqual(MagneticSnapMath.page(atCentre: centre, bands: threePages)?.index, page, "centre \(centre)")
+        }
+        XCTAssertNil(MagneticSnapMath.page(atCentre: 100, bands: []))
     }
 }

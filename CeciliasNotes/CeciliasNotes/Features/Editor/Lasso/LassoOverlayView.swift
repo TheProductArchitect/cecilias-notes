@@ -22,9 +22,8 @@ import UIKit
 /// changes** — `LassoSelectionState` is page-scoped per the
 /// architecture spec.
 ///
-/// **v1 manipulation model.** Live element movement during drag;
-/// **snap-on-release** for resize + rotate. Documented in the
-/// Step 9 report. Lifting the snap restriction is a Step 9.1.
+/// Ink follows the finger as an image while the canvas hides the
+/// selected strokes; the stored strokes change on release.
 struct LassoOverlayView: View {
 
     @ObservedObject var viewModel: EditorViewModel
@@ -33,6 +32,7 @@ struct LassoOverlayView: View {
     @ObservedObject private var selection = LassoSelectionState.shared
     @ObservedObject private var modifierKeys = ModifierKeyObserver.shared
     @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var displayScale
 
     private var modelContext: ModelContext {
         StorageService.shared.container.mainContext
@@ -46,15 +46,31 @@ struct LassoOverlayView: View {
     // a gesture so the user sees the bbox move/scale/rotate
     // before the model writes happen on `.onEnded`.
     @State private var dragOffset:    CGSize = .zero
-    @State private var resizeScale:   CGFloat = 1
-    @State private var resizeScaleX:  CGFloat = 1
-    @State private var resizeScaleY:  CGFloat = 1
     @State private var resizeTranslation: CGSize = .zero
     @State private var activeCorner: Corner = .bottomRight
     @State private var rotateAngle:   CGFloat = 0
     @State private var activeManipulation: Manipulation = .none
 
     private enum Manipulation { case none, drag, resize, rotate }
+
+    /// Turns false when a gesture ends or the system cancels it.
+    @GestureState private var isTouching = false
+
+    /// Picture of the selected ink while it is being moved. After release
+    /// it stays in place until the canvas has drawn the moved strokes.
+    private struct InkPreview {
+        let image: UIImage
+        var restingRect: CGRect?
+        var restingAngle: CGFloat = 0
+    }
+    @State private var inkPreview: InkPreview?
+
+    /// Answers that need a database query, kept for one selection.
+    private final class SelectionFacts {
+        var version = -1
+        var isLocked = false, isTextOnly = false, hasInk = false
+    }
+    @State private var facts = SelectionFacts()
 
     /// Which corner of the selection bbox the user is grabbing.
     /// Drives the resize gesture's anchor: the OPPOSITE corner
@@ -111,6 +127,16 @@ struct LassoOverlayView: View {
         .frame(width: pageSize.width, height: pageSize.height,
                alignment: .topLeading)
         .allowsHitTesting(isLassoActive || selectionForThisPage)
+        .onChange(of: isTouching) { _, touching in
+            // Cancelled gestures don't get `onEnded`: put everything back.
+            guard !touching else { return }
+            DispatchQueue.main.async {
+                if activeManipulation != .none { resetManipulation() }
+            }
+        }
+        .onDisappear {
+            if inkPreview != nil { resetManipulation() }
+        }
         .onChange(of: viewModel.currentPage.id) { _, newId in
             // Page-scoped: navigating to a different page clears
             // the selection. The current page's overlay (now newId)
@@ -172,7 +198,11 @@ struct LassoOverlayView: View {
     }
 
     private var currentLassoCGPath: CGPath? {
-        LassoMath.selectionPath(for: selection.mode, points: lassoPoints)
+        // A nearly straight swipe encloses nothing: use the rectangle it
+        // spans.
+        let mode = selection.mode == .freeform && LassoMath.isNearlyStraight(lassoPoints)
+            ? .marquee : selection.mode
+        return LassoMath.selectionPath(for: mode, points: lassoPoints)
     }
 
     // MARK: - Commit selection
@@ -244,14 +274,7 @@ struct LassoOverlayView: View {
                     // Cheap reject — if the stroke's bbox doesn't
                     // intersect the lasso's bbox, skip the check.
                     if !bbox.intersects(lassoBBox) { continue }
-                    // Use the same substantial-overlap rule as non-stroke
-                    // elements: select if the stroke bbox centre is inside
-                    // the path OR if ≥25 % of the bbox area overlaps the
-                    // path bbox. This makes the marquee tool work correctly
-                    // for strokes — previously only centre containment was
-                    // tested, which failed when a stroke's bbox centre fell
-                    // just outside the drawn marquee rectangle.
-                    if LassoMath.rectSubstantiallyInside(bbox, in: path) {
+                    if LassoMath.strokeInside(stroke, path: path) {
                         matchedIndices.insert(i)
                         matchedBBoxes.append(bbox)
                         if wantsHull {
@@ -368,7 +391,7 @@ struct LassoOverlayView: View {
             elementIds: elementIds,
             partialStrokes: partials,
             pageId: pageId,
-            bounds: unionBounds ?? .zero,
+            bounds: (unionBounds ?? .zero).intersection(CGRect(origin: .zero, size: pageSize)),
             hull: wantsHull ? LassoMath.convexHull(hullInput) : []
         )
     }
@@ -432,6 +455,16 @@ struct LassoOverlayView: View {
                 .contentShape(Rectangle())
                 .frame(width: pageSize.width, height: pageSize.height)
                 .onTapGesture { selection.clear() }
+
+            if let inkPreview {
+                let rect = inkPreview.restingRect ?? displayed
+                Image(uiImage: inkPreview.image)
+                    .resizable()
+                    .frame(width: rect.width, height: rect.height)
+                    .rotationEffect(.radians(inkPreview.restingRect == nil ? rotateAngle : inkPreview.restingAngle))
+                    .position(x: rect.midX, y: rect.midY)
+                    .allowsHitTesting(false)
+            }
 
             // Bbox. For unlocked selections it carries the body
             // drag gesture; for locked selections (e.g. PDF page
@@ -529,8 +562,8 @@ struct LassoOverlayView: View {
                                  min(pageSize.height - badgeRadius,
                                      displayed.minY - 24))
                 Button {
+                    viewModel.canvasFlushAllHandler?()
                     LassoGroupOps.delete(selection: selection,
-                                         canvas: viewModel.canvasView,
                                          context: modelContext)
                 } label: {
                     Image(systemName: "trash.circle.fill")
@@ -577,29 +610,78 @@ struct LassoOverlayView: View {
     /// or rotated — every move would clamp back, so we hide the
     /// manipulation chrome and switch the bbox tap action from
     /// "drag" to "clear selection."
-    private func selectionIsLocked() -> Bool {
-        let ids = selection.selectedElementIds
-        guard !ids.isEmpty, selection.partialStrokeSelections.isEmpty else { return false }
-        var allHighlights = true
-        for id in ids {
+    private func selectionIsLocked() -> Bool { currentFacts().isLocked }
+
+    private func currentFacts() -> SelectionFacts {
+        guard facts.version != selection.selectionVersion else { return facts }
+        facts.version = selection.selectionVersion
+        let kinds: [(kind: ElementKind, fillsPage: Bool)] = selection.selectedElementIds.compactMap { id in
             let descriptor = FetchDescriptor<PageElement>(
                 predicate: #Predicate<PageElement> { $0.id == id }
             )
-            guard let el = (try? modelContext.fetch(descriptor))?.first else { continue }
-            if el.kind == .pdfPage,
-               el.normalizedWidth >= 0.999,
-               el.normalizedHeight >= 0.999 {
-                return true
-            }
-            if el.kind != .highlight { allHighlights = false }
+            guard let el = (try? modelContext.fetch(descriptor))?.first else { return nil }
+            return (el.kind, el.normalizedWidth >= 0.999 && el.normalizedHeight >= 0.999)
         }
-        // Highlights are anchored to the PDF text they annotate —
-        // their render position comes from HighlightContent projected
-        // through the parent PDF element, not from the PageElement
-        // rect the group ops mutate. Offering drag/resize/rotate on a
-        // highlight-only selection would preview a move the model
-        // can't commit. Locked chrome keeps delete + tap-to-clear.
-        return allHighlights
+        let onlyWholeElements = selection.partialStrokeSelections.isEmpty && !kinds.isEmpty
+        // Highlights belong to the PDF text under them, so a selection of
+        // only highlights can be deleted but not moved.
+        facts.isLocked = onlyWholeElements
+            && (kinds.contains { $0.kind == .pdfPage && $0.fillsPage } || kinds.allSatisfy { $0.kind == .highlight })
+        facts.isTextOnly = onlyWholeElements && kinds.allSatisfy { $0.kind == .text }
+        facts.hasInk = !selection.partialStrokeSelections.isEmpty || kinds.contains { $0.kind == .stroke }
+        return facts
+    }
+
+    // MARK: - Live ink
+
+    /// Call on every gesture update; does its work on the first.
+    private func beginManipulation(_ kind: Manipulation) {
+        guard activeManipulation == .none else { return }
+        activeManipulation = kind
+        inkPreview = nil
+        LassoLiveDrag.shared.isManipulating = true
+        guard currentFacts().hasInk else {
+            NotificationCenter.default.post(
+                name: .pageElementDragBegan, object: nil, userInfo: ["pageId": pageId]
+            )
+            return
+        }
+        viewModel.canvasFlushAllHandler?()
+        let ink = viewModel.currentInk(forPage: pageId)
+        let indices = selection.partialStrokeSelections.values.first ?? Set(ink.strokes.indices)
+        let selected = PKDrawing(strokes: ink.strokes.enumerated()
+            .filter { indices.contains($0.offset) }.map(\.element))
+        // The canvas is always drawn in light mode.
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            inkPreview = InkPreview(image: selected.image(
+                from: selection.selectionBounds,
+                scale: displayScale * max(1, min(2, viewModel.zoomScale))
+            ))
+        }
+        viewModel.hideStrokesHandler?(pageId, indices)
+    }
+
+    /// Call after the change is stored.
+    private func endManipulation(restingAt rect: CGRect, angle: CGFloat = 0) {
+        let hadInk = inkPreview != nil
+        inkPreview?.restingRect = rect
+        inkPreview?.restingAngle = angle
+        resetManipulation(keepsPreview: true)
+        guard hadInk else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            if activeManipulation == .none { inkPreview = nil }
+        }
+    }
+
+    private func resetManipulation(keepsPreview: Bool = false) {
+        viewModel.hideStrokesHandler?(pageId, nil)
+        activeManipulation = .none
+        dragOffset = .zero
+        resizeTranslation = .zero
+        rotateAngle = 0
+        LassoLiveDrag.shared.reset()
+        if !keepsPreview { inkPreview = nil }
     }
 
     /// Restrict an arbitrary rect so the chrome cannot extend past
@@ -715,9 +797,10 @@ struct LassoOverlayView: View {
     // MARK: - Body drag
 
     private var bodyDragGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
+        DragGesture(minimumDistance: 2, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
+            .updating($isTouching) { _, touching, _ in touching = true }
             .onChanged { value in
-                activeManipulation = .drag
+                beginManipulation(.drag)
                 // Constrain the chrome's apparent translation to the
                 // axes the selection can actually commit. Text-only
                 // selections can't move horizontally (text blocks span
@@ -730,21 +813,16 @@ struct LassoOverlayView: View {
                 let constrained = constrainTranslation(raw)
                 dragOffset = constrained
                 LassoLiveDrag.shared.transientOffset = constrained
-                LassoLiveDrag.shared.isManipulating = true
             }
             .onEnded { value in
-                LassoLiveDrag.shared.isManipulating = false
                 let delta = constrainTranslation(value.translation)
                 LassoGroupOps.translate(
                     selection: selection,
                     delta: delta,
                     pageSize: pageSize,
-                    canvas: viewModel.canvasView,
                     context: modelContext
                 )
-                dragOffset = .zero
-                LassoLiveDrag.shared.transientOffset = .zero
-                activeManipulation = .none
+                endManipulation(restingAt: selection.selectionBounds)
             }
     }
 
@@ -754,23 +832,16 @@ struct LassoOverlayView: View {
     /// chrome no longer drifts left/right while the underlying
     /// blocks stay column-pinned.
     private func constrainTranslation(_ raw: CGSize) -> CGSize {
-        if selectionIsTextOnly() {
+        if currentFacts().isTextOnly {
             return CGSize(width: 0, height: raw.height)
         }
-        return raw
-    }
-
-    private func selectionIsTextOnly() -> Bool {
-        let ids = selection.selectedElementIds
-        guard !ids.isEmpty, selection.partialStrokeSelections.isEmpty else { return false }
-        for id in ids {
-            let descriptor = FetchDescriptor<PageElement>(
-                predicate: #Predicate<PageElement> { $0.id == id }
-            )
-            guard let el = (try? modelContext.fetch(descriptor))?.first else { return false }
-            if el.kind != .text { return false }
-        }
-        return true
+        guard currentFacts().hasInk else { return raw }
+        // Ink pushed off the page could not be selected again.
+        let box = selection.selectionBounds
+        return CGSize(
+            width: max(-box.minX, min(pageSize.width - box.maxX, raw.width)),
+            height: max(-box.minY, min(pageSize.height - box.maxY, raw.height))
+        )
     }
 
     // MARK: - Corner handle (resize)
@@ -791,12 +862,12 @@ struct LassoOverlayView: View {
         // opposite corner stays nailed in place. On release we
         // compute the equivalent scale factors and commit through
         // `LassoGroupOps.scaleXY(..., anchor:)`.
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
+            .updating($isTouching) { _, touching, _ in touching = true }
             .onChanged { value in
-                activeManipulation = .resize
+                beginManipulation(.resize)
                 activeCorner = corner
                 resizeTranslation = value.translation
-                LassoLiveDrag.shared.isManipulating = true
             }
             .onEnded { value in
                 let base = selection.selectionBounds
@@ -810,41 +881,10 @@ struct LassoOverlayView: View {
                     scaleY: scaleY,
                     pageSize: pageSize,
                     anchor: anchor,
-                    canvas: viewModel.canvasView,
                     context: modelContext
                 )
-                resizeTranslation = .zero
-                resizeScale  = 1
-                resizeScaleX = 1
-                resizeScaleY = 1
-                activeManipulation = .none
-                LassoLiveDrag.shared.isManipulating = false
+                endManipulation(restingAt: selection.selectionBounds)
             }
-    }
-
-    private func computeScale(handle: CGPoint, drag: CGSize) -> CGFloat {
-        let bbox = selection.selectionBounds
-        let centre = CGPoint(x: bbox.midX, y: bbox.midY)
-        let originalDx = handle.x - centre.x
-        let originalDy = handle.y - centre.y
-        let originalDist = (originalDx * originalDx + originalDy * originalDy).squareRoot()
-        guard originalDist > 1 else { return 1 }
-        let newX = (handle.x + drag.width)  - centre.x
-        let newY = (handle.y + drag.height) - centre.y
-        let newDist = (newX * newX + newY * newY).squareRoot()
-        return max(0.2, min(5.0, newDist / originalDist))
-    }
-
-    private func computeScaleXY(handle: CGPoint, drag: CGSize) -> (CGFloat, CGFloat) {
-        let bbox   = selection.selectionBounds
-        let centre = CGPoint(x: bbox.midX, y: bbox.midY)
-        let origDx = handle.x - centre.x
-        let origDy = handle.y - centre.y
-        let newDx  = origDx + drag.width
-        let newDy  = origDy + drag.height
-        let sx = abs(origDx) > 1 ? max(0.2, min(5.0, newDx / origDx)) : 1
-        let sy = abs(origDy) > 1 ? max(0.2, min(5.0, newDy / origDy)) : 1
-        return (sx, sy)
     }
 
     // MARK: - Rotation handle
@@ -896,10 +936,10 @@ struct LassoOverlayView: View {
         // pass the captured "origin" was the already-rotated knob
         // from the previous gesture. Using `startLocation` is
         // gesture-local and immune to that staleness.
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
+            .updating($isTouching) { _, touching, _ in touching = true }
             .onChanged { value in
-                activeManipulation = .rotate
-                LassoLiveDrag.shared.isManipulating = true
+                beginManipulation(.rotate)
                 LassoLiveDrag.shared.rotationCenter = centre
                 let a = angle(
                     from: value.startLocation,
@@ -914,17 +954,14 @@ struct LassoOverlayView: View {
             }
             .onEnded { _ in
                 let θ = rotateAngle
+                let box = selection.selectionBounds
                 LassoGroupOps.rotate(
                     selection: selection,
                     angle: θ,
                     pageSize: pageSize,
-                    canvas: viewModel.canvasView,
                     context: modelContext
                 )
-                rotateAngle = 0
-                activeManipulation = .none
-                LassoLiveDrag.shared.isManipulating = false
-                LassoLiveDrag.shared.rotationAngle = 0
+                endManipulation(restingAt: box, angle: θ)
             }
     }
 

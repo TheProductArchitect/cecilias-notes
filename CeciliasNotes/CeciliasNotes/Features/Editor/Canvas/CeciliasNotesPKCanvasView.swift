@@ -40,35 +40,26 @@ final class CeciliasNotesPKCanvasView: PKCanvasView {
     /// `false` for them. Nil closure → behave exactly like PKCanvasView.
     var shouldYieldTouchToOverlay: ((CGPoint, UIEvent?) -> Bool)?
 
-    /// Per-PAGE undo scope. PKCanvasView registers its stroke undo
-    /// entries with `self.undoManager`, which by default resolves to
-    /// the shared UIWindow manager through the responder chain. The
-    /// continuous canvas mounts one PKCanvasView per warm-band page,
-    /// so with the shared manager every page's strokes interleaved on
-    /// ONE stack: tapping undo could silently revert a stroke on a
-    /// different (even off-screen) page.
-    ///
-    /// The manager is owned by `EditorViewModel` (keyed by pageId) and
-    /// injected at mount time — NOT created here. A fresh `UndoManager`
-    /// per canvas instance meant scrolling a page out of the warm band
-    /// destroyed its stack: an element delete or a stroke registered
-    /// before the recycle vanished, so the next undo jumped to whatever
-    /// older entry survived on a different page's stack ("undo after a
-    /// delete undoes the previous change instead"). A stable per-page
-    /// manager keeps LIFO across remounts; the toolbar reads
-    /// `viewModel.canvasView?.undoManager`, which always points at the
-    /// active page's manager.
-    var pageUndoManager = UndoManager()
-    override var undoManager: UndoManager? { pageUndoManager }
+    /// The drawing as last saved, loaded or recorded for undo.
+    /// `drawing` can briefly differ: while a stroke is being drawn, or
+    /// while the lasso shows the selected ink in its own layer.
+    var knownInk = PKDrawing()
+    /// Whether the ink changed by the user since it was last loaded.
+    /// PencilKit also reports drawings the app sets, sometimes later, and
+    /// those must not be saved or become undo steps.
+    var hasUserInput = false
+    /// True while the lasso shows some of this page's ink itself.
+    var showsPartialInk = false
+
+    /// PencilKit must not keep its own undo steps: they point at this
+    /// canvas, which is thrown away when its page scrolls off, and undo
+    /// then silently does nothing. `EditHistory` records ink instead.
+    override var undoManager: UndoManager? { nil }
 
     /// Opt out of iPadOS's system-wide editing gestures (three-finger
     /// swipe left/right = undo/redo, three-finger tap = the edit HUD).
-    /// PencilKit registers every stroke with `undoManager`, so a
-    /// multi-finger scroll across an inked canvas routinely read as
-    /// the undo swipe — users watched strokes "undo themselves"
-    /// without ever touching the undo button. The toolbar's undo /
-    /// redo buttons and the squeeze wheel call `undoManager`
-    /// directly, so they keep working.
+    /// A multi-finger scroll across the page was often taken for the undo
+    /// swipe, and strokes "undid themselves".
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration {
         .none
     }
@@ -98,5 +89,13 @@ final class CeciliasNotesPKCanvasView: PKCanvasView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         InputCapabilityDetector.shared.recordTouches(touches)
         super.touchesBegan(touches, with: event)
+    }
+}
+
+extension PKCanvasView {
+    /// The page's full ink, also while the lasso hides part of it.
+    var inkToSave: PKDrawing {
+        if let canvas = self as? CeciliasNotesPKCanvasView, canvas.showsPartialInk { return canvas.knownInk }
+        return drawing
     }
 }

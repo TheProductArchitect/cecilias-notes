@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PencilKit
 import UIKit
 
 /// Geometry helpers for the lasso subsystem (Step 9).
@@ -41,6 +42,15 @@ enum LassoMath {
             )
             return CGPath(rect: rect, transform: nil)
         }
+    }
+
+    /// True when the closed shape covers less than a tenth of its box.
+    static func isNearlyStraight(_ points: [CGPoint]) -> Bool {
+        guard points.count >= 2 else { return false }
+        let box = boundingBox(of: points)
+        let doubledArea = zip(points, points.dropFirst() + points.prefix(1))
+            .reduce(0) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y }
+        return abs(doubledArea) / 2 < box.width * box.height * 0.1
     }
 
     /// Axis-aligned bounding box of a set of points. Used as a
@@ -134,6 +144,21 @@ enum LassoMath {
         guard elementArea > 0 else { return false }
         let coverage = (intersection.width * intersection.height) / elementArea
         return coverage >= 0.10
+    }
+
+    /// Whether a lasso selects a stroke: about a third of the visible line
+    /// must be inside. Bounding boxes don't work for ink: those of long or
+    /// curved strokes cover much more than the line itself.
+    static func strokeInside(_ stroke: PKStroke, path: CGPath) -> Bool {
+        var inside = 0, total = 0
+        for range in stroke.maskedPathRanges {
+            for point in stroke.path.interpolatedPoints(in: range, by: .distance(4)) {
+                total += 1
+                if contains(path, point.location.applying(stroke.transform)) { inside += 1 }
+            }
+        }
+        guard total > 1 else { return rectCentreContained(stroke.renderBounds, in: path) }
+        return Double(inside) >= Double(total) * 0.35
     }
 
     // MARK: - Affine transform builders

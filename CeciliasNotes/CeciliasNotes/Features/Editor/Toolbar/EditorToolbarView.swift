@@ -443,11 +443,8 @@ struct EditorToolbarView: View {
                 label: { Label("Delete Page", systemImage: "trash") }
 
             Button(role: .destructive) {
-                while viewModel.canvasView?.undoManager?.canUndo == true {
-                    viewModel.canvasView?.undoManager?.undo()
-                }
-            } label: { Label("Undo All Strokes", systemImage: "arrow.uturn.backward.circle") }
-            .disabled(!canUndo)
+                viewModel.eraseCurrentPage()
+            } label: { Label("Erase Ink on This Page", systemImage: "eraser") }
         }
 
         Divider()

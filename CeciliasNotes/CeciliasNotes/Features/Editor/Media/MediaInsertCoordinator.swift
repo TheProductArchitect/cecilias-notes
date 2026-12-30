@@ -443,7 +443,6 @@ final class MediaInsertCoordinator: ObservableObject {
         PageElementUndo.registerCreate(
             elementId: element.id,
             kind: .image,
-            canvas: viewModel?.canvasView,
             actionName: "Insert Image"
         )
         if notify {

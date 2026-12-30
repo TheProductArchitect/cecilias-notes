@@ -117,47 +117,19 @@ final class LectureRecorder: ObservableObject {
     private var quickFailures = 0
     private var taskStartedAt: Date = .distantPast
     private static let maxQuickFailures = 5
-    /// Transcripts accumulate across recognition sessions. The live
-    /// transcript surfaced to the UI is `committedTranscript +
-    /// (current task's running best transcription)`. When a task
-    /// completes, its final best transcription is appended to
-    /// `committedTranscript` and a fresh request begins.
+    /// Joins the older engine's results; see `LiveTranscriptMerger`.
+    private var merger = LiveTranscriptMerger()
+    /// Text from before the current recognition session.
     private var committedTranscript: String = ""
-    /// The most recent partial string delivered by the *current*
-    /// recognition task. The on-device recogniser can drop its prior
-    /// context after a pause and restart its hypothesis from scratch
-    /// within the same task (e.g. "…record an audio" → "Hi my name
-    /// is…"). That looks like the transcript jumping backwards. We
-    /// track the last partial so `ingestPartial` can detect the reset
-    /// and fold the prior text into `committedTranscript` instead of
-    /// losing it. Reset to "" whenever a new task starts.
-    private var lastSessionPartial: String = ""
-    /// Silence longer than this before a new utterance starts a new
-    /// PARAGRAPH in the transcript instead of just a new line — the
-    /// speaker moving to a new thought should read as one.
-    private static let paragraphPauseSeconds: TimeInterval = 2.5
-    /// Pause length that makes a diverging partial read as a NEW
-    /// utterance (fold the previous one into committed) rather than
-    /// an in-place revision of the current one. Deliberately well
-    /// under `paragraphPauseSeconds`: this guards against losing
-    /// words, not paragraph layout. In-train revisions arrive well
-    /// under a second apart.
-    private static let resetPauseSeconds: TimeInterval = 1.2
-    /// When the last partial arrived — the gap to the next one is
-    /// the silence that separates utterances.
     private var lastPartialArrivalAt: Date = .distantPast
-    /// Separator between `committedTranscript` and the CURRENT
-    /// utterance. Decided once when the utterance begins (from the
-    /// measured pause) and reused on every recompose + at fold time,
-    /// so the break doesn't flicker as partials revise.
-    ///
-    /// Default is a SPACE: recogniser utterance boundaries are noisy
-    /// (hypothesis resets fire mid-sentence), so "not sure" must read
-    /// as continuous prose — a newline on every boundary produced
-    /// choppy one-line-per-phrase transcripts. Only a real pause
-    /// (`paragraphPauseSeconds`) breaks the flow, and then as a full
-    /// paragraph.
-    private var currentUtteranceSeparator = " "
+    /// Counts recognition sessions. Results that arrive late from an
+    /// earlier session are dropped; adding them repeated text, and their
+    /// errors restarted the session that was running.
+    private var recognitionSession = 0
+    /// Ends the newer engine's session, if one is running.
+    private var finishLiveSpeech: (@Sendable () async -> Void)?
+    /// The newer engine stopped by itself during this recording.
+    private var newerEngineFailed = false
 
     // MARK: Timer + lifecycle observers
 
@@ -223,6 +195,7 @@ final class LectureRecorder: ObservableObject {
         #if DEBUG
         dlog("[Lecture] start phase=engineAndFile")
         #endif
+        await capture.keepAudioForSpeech(true)
         try await startEngineAndFile(at: url)
         #if DEBUG
         dlog("[Lecture] start phase=speechRecognition")
@@ -618,6 +591,9 @@ final class LectureRecorder: ObservableObject {
         // while a previous one still has a reference, and that's
         // the precise contention that drops the `handwritingd`
         // daemon connection.
+        recognitionSession += 1
+        let session = recognitionSession
+        await capture.keepAudioForSpeech(true)
         currentTask?.cancel()
         currentTask = nil
         await capture.endRequestAudio()
@@ -630,10 +606,12 @@ final class LectureRecorder: ObservableObject {
         // On-device only: the app promises that audio never leaves the
         // device, so without an on-device model the recording carries on
         // without a live transcript, and the user is told.
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
-              let recogniser = Self.makeOnDeviceRecogniser()
-        else {
+        let isAuthorized = SFSpeechRecognizer.authorizationStatus() == .authorized
+        if isAuthorized, await startNewerEngine(session: session) { return }
+        guard session == recognitionSession else { return }
+        guard isAuthorized, let recogniser = SpeechTranscriber.makeSupportedRecognizer() else {
             self.recogniser = nil
+            await capture.keepAudioForSpeech(false)
             transcriptUnavailable = true
             #if DEBUG
             dlog("[Dictation] startSpeechRecognition — no permission or no on-device recogniser; recording without transcript")
@@ -658,10 +636,6 @@ final class LectureRecorder: ObservableObject {
         #if DEBUG
         dlog("[Dictation] startSpeechRecognition — installing recognitionTask (onDevice=\(request.requiresOnDeviceRecognition))")
         #endif
-        // Fresh task → fresh partial baseline. The first partial of a
-        // new task is never a "reset" relative to the previous task's
-        // last partial (rotation already folded that into committed).
-        lastSessionPartial = ""
         taskStartedAt = Date()
         // `@Sendable` for the same reason as the refinement pass
         // below: `@preconcurrency import Speech` would otherwise let
@@ -696,13 +670,14 @@ final class LectureRecorder: ObservableObject {
                     #endif
                     return
                 }
+                guard session == self.recognitionSession else { return }
                 if let partial {
                     self.ingestPartial(partial)
                     #if DEBUG
                     dlog("[Dictation] partial result, len=\(partial.count), isFinal=\(isFinal), preview=\(String(partial.prefix(40)))")
                     #endif
                 }
-                if hadError, self.lastSessionPartial.isEmpty,
+                if hadError, self.merger.guess.isEmpty,
                    Date().timeIntervalSince(self.taskStartedAt) < 1 {
                     // One failure can call back more than once.
                     if !self.isRotatingRecognition { self.quickFailures += 1 }
@@ -710,9 +685,7 @@ final class LectureRecorder: ObservableObject {
                     self.quickFailures = 0
                 }
                 if isFinal || hadError {
-                    await self.rotateRecognitionTaskIfStillRecording(
-                        finalSegment: partial
-                    )
+                    await self.rotateRecognitionTaskIfStillRecording()
                 }
             }
         }
@@ -735,188 +708,59 @@ final class LectureRecorder: ObservableObject {
     }
     #endif
 
-    /// Called when a recognition task ends (timeout, final result,
-    /// or error). If we're still recording AND not paused AND not
-    /// backgrounded, commit the segment's final text and start a
-    /// fresh request immediately.
-    ///
-    /// Strictly sequential: the previous task must be fully torn
-    /// down before the new request is created, or the
-    /// `handwritingd` daemon sees two competing sessions and
-    /// invalidates both. `isRotatingRecognition` blocks re-entry
-    /// from rapid-succession result callbacks. A 120ms delay
-    /// between the old request's `endAudio()` and the new task's
-    /// creation gives the daemon room to release the previous
-    /// session — short enough that the user doesn't perceive a
-    /// gap in the live transcript.
-    /// Fold a freshly-delivered partial into `liveTranscript`,
-    /// accumulating across in-session hypothesis resets.
-    ///
-    /// Normally a task's `bestTranscription` only grows or is revised
-    /// in place, so `liveTranscript = committedTranscript + partial`.
-    /// But after a pause the on-device recogniser can discard its prior
-    /// context and restart the partial from scratch *within the same
-    /// task* — the partial jumps from "…record an audio" to "Hi my name
-    /// is…". Left alone that wipes the earlier sentence off the page
-    /// (the "transcript disappears after a long pause" bug). We detect
-    /// the reset — a shorter partial that no longer shares its opening
-    /// word with the previous one — and promote the previous partial
-    /// into `committedTranscript` first, so the new utterance appends
-    /// rather than replaces.
-    private func ingestPartial(_ partial: String) {
-        // Empty/whitespace-only partial deliveries are transient
-        // updates between hypothesis revisions — they are NOT the
-        // recogniser dropping the user's words. The previous
-        // behaviour set `liveTranscript = committed + ""` on every
-        // empty partial, which during a pause produced the
-        // "line erases then rewrites back" flash the moment the
-        // next non-empty partial arrived. Bail without touching
-        // any state so the last good transcript stays on screen.
-        let trimmed = partial.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            #if DEBUG
-            dlog("[Dictation] ingestPartial — dropping empty partial; preserving liveTranscript=\(liveTranscript.count) chars")
-            #endif
-            return
-        }
-        let now = Date()
-        let silenceGap = now.timeIntervalSince(lastPartialArrivalAt)
-        lastPartialArrivalAt = now
-
-        if lastSessionPartial.isEmpty {
-            // First partial of a fresh task (post-rotation) — the
-            // rotation itself was usually triggered by silence, so
-            // measure the same pause-paragraph rule here.
-            if !committedTranscript.isEmpty {
-                currentUtteranceSeparator =
-                    silenceGap >= Self.paragraphPauseSeconds ? "\n" : " "
+    /// Use Apple's newer engine if this device has it.
+    private func startNewerEngine(session: Int) async -> Bool {
+        guard #available(iOS 26.0, macOS 26.0, *), !newerEngineFailed else { return false }
+        let earlier = committedTranscript
+        let live = await LiveSpeechSession.start(
+            locales: SpeechTranscriber.locales,
+            onText: { [weak self] text in
+                guard let self, session == self.recognitionSession else { return }
+                self.liveTranscript = LiveTranscriptMerger.join(earlier, text, " ")
+            },
+            onFailure: { [weak self] in
+                guard let self, session == self.recognitionSession, self.finishLiveSpeech != nil else { return }
+                self.newerEngineFailed = true
+                self.finishLiveSpeech = nil
+                self.committedTranscript = self.liveTranscript
+                Task {
+                    await self.capture.setLiveSpeech(nil)
+                    if self.isRecording, !self.isPaused { await self.startSpeechRecognition() }
+                }
             }
-        } else if isHypothesisReset(previous: lastSessionPartial,
-                                    current: partial,
-                                    silenceGap: silenceGap) {
-            // The just-finished utterance folds into committed (with
-            // ITS separator); the new one continues the sentence —
-            // or opens a paragraph when a real pause preceded it.
-            // A SINGLE newline starts a new paragraph; the rendered
-            // paragraph style already adds a 10pt `paragraphSpacing`
-            // gap, so `\n\n` (used previously) stacked a full empty
-            // line ON TOP of that spacing — the "huge gap between
-            // paragraphs" report.
-            committedTranscript = Self.join(
-                committedTranscript, lastSessionPartial,
-                separator: currentUtteranceSeparator
-            )
-            currentUtteranceSeparator =
-                silenceGap >= Self.paragraphPauseSeconds ? "\n" : " "
-            #if DEBUG
-            dlog("[Dictation] in-session hypothesis reset — folded \(lastSessionPartial.count)-char partial into committed (now \(committedTranscript.count) chars)")
-            #endif
-        }
-        lastSessionPartial = partial
-        liveTranscript = Self.join(
-            committedTranscript, partial,
-            separator: currentUtteranceSeparator
         )
-    }
-
-    /// Append `next` after `base`. Utterances continue the sentence
-    /// (space); a long pause upgrades the break to a blank-line
-    /// paragraph (see `paragraphPauseSeconds`). Empty `base` → just
-    /// `next`.
-    private static func join(
-        _ base: String, _ next: String, separator: String = " "
-    ) -> String {
-        let b = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        let n = next.trimmingCharacters(in: .whitespacesAndNewlines)
-        if b.isEmpty { return n }
-        if n.isEmpty { return b }
-        return b + separator + n
-    }
-
-    /// True when `current` is a fresh hypothesis (the recogniser
-    /// restarted the sentence) rather than an in-place revision of
-    /// `previous`.
-    ///
-    /// A revision keeps the same opening and usually grows
-    /// ("I'm trying" → "I'm trying to record"). A reset diverges at the
-    /// start — but the old first-word-only check missed two common
-    /// cases that showed up as text being *replaced*:
-    ///   • the new sentence starts with the same word ("The cat." →
-    ///     "The dog…") — same first word, so it slipped through; and
-    ///   • the new sentence is *longer* than the finished one.
-    /// With `addsPunctuation` on, a partial that ends in sentence
-    /// punctuation is a strong "this sentence is done" signal, so we
-    /// treat a diverging opening after a finished sentence as a reset
-    /// regardless of length. We compare a 12-character opening prefix
-    /// (not just the first word) so same-first-word sentence changes
-    /// are caught.
-    private func isHypothesisReset(
-        previous: String,
-        current: String,
-        silenceGap: TimeInterval
-    ) -> Bool {
-        guard !previous.isEmpty else { return false }
-        let p = previous.lowercased()
-        let c = current.lowercased()
-        let prefixLen = min(12, min(p.count, c.count))
-        guard prefixLen > 0, p.prefix(prefixLen) != c.prefix(prefixLen) else {
-            return false
+        guard let live else { return false }
+        guard session == recognitionSession else {
+            await live.finish()
+            return true
         }
-        let trimmedPrev = previous.trimmingCharacters(in: .whitespacesAndNewlines)
-        let endsSentence = trimmedPrev.hasSuffix(".")
-            || trimmedPrev.hasSuffix("!")
-            || trimmedPrev.hasSuffix("?")
-        // Diverging opening counts as a reset when the previous looks
-        // finished (punctuation) OR the new partial is shorter (the
-        // recogniser dropped its prior context) OR a real pause
-        // preceded it. The pause test closes the hole the other two
-        // left (device-log reproduced: "Hello" → pause → "Thank you"
-        // — longer AND unpunctuated, so it was classed as a revision
-        // and REPLACED the greeting on the page): a genuine first-
-        // word revision arrives inside the recogniser's sub-second
-        // callback train while speech is active; a diverging partial
-        // that lands after the speaker audibly stopped is a new
-        // utterance, and the old one must fold into committed.
-        let pausedBeforeArrival = silenceGap >= Self.resetPauseSeconds
-        return endsSentence
-            || pausedBeforeArrival
-            || current.count < previous.count
+        finishLiveSpeech = { await live.finish() }
+        transcriptUnavailable = false
+        await capture.setLiveSpeech(live)
+        return true
     }
 
-    private func rotateRecognitionTaskIfStillRecording(finalSegment: String?) async {
+    private func ingestPartial(_ partial: String) {
+        let now = Date()
+        let silence = now.timeIntervalSince(lastPartialArrivalAt)
+        lastPartialArrivalAt = now
+        merger.add(partial, silence: silence)
+        liveTranscript = LiveTranscriptMerger.join(committedTranscript, merger.text, " ")
+    }
+
+    /// Called when a recognition task of the older engine ends (time limit,
+    /// final result or error): keep its text and start the next one while
+    /// recording goes on.
+    ///
+    /// Strictly one after the other: with two tasks at once the system
+    /// stops both. The short wait lets it release the old one.
+    private func rotateRecognitionTaskIfStillRecording() async {
         guard !isRotatingRecognition else { return }
         isRotatingRecognition = true
         defer { isRotatingRecognition = false }
 
-        // Commit the final segment BEFORE tearing down the request
-        // so the daemon's last delivered string is reflected in
-        // `committedTranscript` regardless of what the new
-        // session captures.
-        if let finalSegment, !finalSegment.isEmpty {
-            // A finished task = a finished utterance → its own line,
-            // joined with the separator this utterance opened with.
-            committedTranscript = Self.join(
-                committedTranscript, finalSegment,
-                separator: currentUtteranceSeparator
-            )
-        } else if !liveTranscript.isEmpty {
-            // The task ended WITHOUT a final result — a silence
-            // timeout or a daemon error (`result == nil`). Its
-            // in-flight words were only ever delivered as
-            // `isFinal == false` partials, so `finalSegment` is nil
-            // and the branch above can't see them. `liveTranscript`
-            // already holds `committedTranscript + " " + lastPartial`
-            // (set on every partial callback), so promote the whole
-            // thing to `committedTranscript`. Without this the next
-            // session starts from a stale `committedTranscript` and
-            // the transcript visibly resets — the 25→9 character
-            // drop seen in the device dictation logs.
-            committedTranscript = liveTranscript
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            #if DEBUG
-            dlog("[Dictation] rotation without final result — promoted \(committedTranscript.count)-char liveTranscript to committed (partial would otherwise be lost)")
-            #endif
-        }
+        recognitionSession += 1
+        merger.endTask()
         // End the previous request's audio and finish the task.
         // `finish()` is preferred over `cancel()` here — it lets
         // any pending result deliver normally. The task's
@@ -942,98 +786,38 @@ final class LectureRecorder: ObservableObject {
         await startSpeechRecognition()
     }
 
-    /// Tear down the current recognition task. When
-    /// `commitFinal == true` and the task delivered partial-only
-    /// output, we splice the partial in as if it had been final so
-    /// the user's most recent words aren't lost.
+    /// Stop recognition, keeping the words so far when `commitFinal`.
     private func endSpeechRecognition(commitFinal: Bool) async {
+        if let finish = finishLiveSpeech {
+            // Lets the engine deliver the last words first.
+            finishLiveSpeech = nil
+            await capture.setLiveSpeech(nil)
+            await finish()
+        }
+        recognitionSession += 1
         await capture.endRequestAudio()
+        await capture.keepAudioForSpeech(false)
         currentTask?.cancel()
+        currentTask = nil
         if commitFinal, !liveTranscript.isEmpty {
             committedTranscript = liveTranscript
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        currentTask = nil
-    }
-
-    /// The first recogniser that works on this device: the language
-    /// chosen in Settings, then the system language, then US English.
-    private static func makeOnDeviceRecogniser() -> SFSpeechRecognizer? {
-        let chosen = UserDefaults.standard.string(forKey: "ceciliasnotes.transcription.locale") ?? ""
-        let candidateLocales: [Locale] = {
-            var locales: [Locale] = []
-            if !chosen.isEmpty {
-                locales.append(Locale(identifier: chosen))
-            }
-            locales.append(Locale.current)
-            locales.append(Locale(identifier: "en-US"))
-            return locales
-        }()
-
-        for locale in candidateLocales {
-            if let r = SFSpeechRecognizer(locale: locale), r.supportsOnDeviceRecognition {
-                return r
-            }
-        }
-        return nil
+        merger = LiveTranscriptMerger()
     }
 
     // MARK: - Refinement pass
 
-    /// One-shot transcription of the finalised `.m4a` after stop —
-    /// catches any gap the live recogniser left behind (notably the
-    /// backgrounded intervals where recognition can't run).
-    /// Best-effort; writes back into the store under the same
-    /// record id when complete. Detached so the calling view's
-    /// dismiss animation isn't blocked.
+    /// Transcribe the saved recording after stop, to fill gaps the live
+    /// transcript has (for example while the app was in the background).
     private static func refineTranscript(
         contentId: UUID,
         audioURL:  URL
     ) async {
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
-              let recogniser = makeOnDeviceRecogniser()
-        else { return }
-
-        let request = SFSpeechURLRecognitionRequest(url: audioURL)
-        request.shouldReportPartialResults  = false
-        request.requiresOnDeviceRecognition = true
-        request.taskHint                    = .dictation
-        request.addsPunctuation             = true
-
-        // `@Sendable` is load-bearing: under `@preconcurrency import
-        // Speech` a plain closure formed here silently inherits this
-        // class's @MainActor isolation, and Speech is free to invoke
-        // it off-main — the same runtime isolation trap
-        // (dispatch_assert_queue_fail → SIGTRAP) that shipped in the
-        // audio tap closures of build 2.1(1). @Sendable forces the
-        // closure nonisolated so there is nothing to assert.
-        let final: String? = await withCheckedContinuation { continuation in
-            let cont = SpeechResultOnce(continuation)
-            recogniser.recognitionTask(with: request) { @Sendable result, error in
-                guard let result, result.isFinal else {
-                    if error != nil { cont.resume(returning: nil) }
-                    return
-                }
-                cont.resume(returning: result.bestTranscription.formattedString)
-            }
-        }
-        guard let final, !final.isEmpty else { return }
-
-        await MainActor.run {
-            // Step 5: write the refined transcript into the V6
-            // `AudioContent` row keyed by `contentId`. The "prefer
-            // longer transcript" rule is enforced inside
-            // `AudioElementCommit.updateTranscript` is intentionally
-            // unconditional here — by the time refinement completes
-            // the live transcript has already been committed, and
-            // the refined one is usually richer. If it's not, the
-            // user keeps a less-good transcript briefly; trade-off
-            // is acceptable for a best-effort pass.
-            AudioElementCommit.updateTranscript(
-                contentId: contentId,
-                transcript: final
-            )
-        }
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return }
+        await SpeechTranscriber.shared.transcribe(
+            url: audioURL, annotationId: contentId, keepsFuller: true
+        )
     }
 
     // MARK: - Session + permissions
@@ -1215,6 +999,24 @@ actor AudioCaptureActor {
     private var audioFile: AVAudioFile?
     private var pendingURL: URL?
     private var currentRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var liveSpeech: (any LiveAudioSink)?
+
+    /// Audio recorded while no speech engine is ready (they take a moment
+    /// to start), so the first words are not lost. `nil` when not needed.
+    private var unheard: [AVAudioPCMBuffer]?
+    private static let maxUnheard = 200   // about 17 s
+
+    func keepAudioForSpeech(_ keep: Bool) {
+        unheard = keep ? unheard ?? [] : nil
+    }
+
+    func setLiveSpeech(_ sink: (any LiveAudioSink)?) {
+        liveSpeech = sink
+        if let sink, let buffers = unheard {
+            buffers.forEach(sink.append)
+            unheard = []
+        }
+    }
 
     /// Arm the actor to create the persistent `.m4a` lazily, from the
     /// format of the first captured buffer. Deferring creation until a
@@ -1235,6 +1037,10 @@ actor AudioCaptureActor {
 
     func setRequest(_ request: SFSpeechAudioBufferRecognitionRequest?) {
         self.currentRequest = request
+        if let request, let buffers = unheard {
+            buffers.forEach(request.append)
+            unheard = []
+        }
     }
 
     /// End the current request's audio and drop the reference. The
@@ -1268,6 +1074,10 @@ actor AudioCaptureActor {
         }
         try? audioFile?.write(from: buffer)
         currentRequest?.append(buffer)
+        liveSpeech?.append(buffer)
+        if currentRequest == nil, liveSpeech == nil, let count = unheard?.count, count < Self.maxUnheard {
+            unheard?.append(buffer)
+        }
     }
 }
 

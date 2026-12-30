@@ -167,7 +167,6 @@ struct ImageElementsOverlayView: View, Equatable {
         PageElementUndo.registerDelete(
             elementId: element.id,
             kind: .image,
-            canvas: inputs.canvasView,
             actionName: "Delete Image"
         )
         element.deletedAt = Date()

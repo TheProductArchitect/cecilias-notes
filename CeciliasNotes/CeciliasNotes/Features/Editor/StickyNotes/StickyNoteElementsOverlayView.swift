@@ -132,13 +132,11 @@ struct StickyNoteElementsOverlayView: View, Equatable {
     // MARK: - Tap / long-press handling
 
     private func handleBackgroundTap(at location: CGPoint) {
-        // Editing or selected → exit first; sticky-tool empty tap on
-        // a clean overlay creates a new card.
-        if editingId != nil || selectedId != nil {
-            exitEditAndDeselect()
-            return
-        }
-        if inputs.selectedTool.isStickyNoteMode {
+        // A tap beside the note ends typing; with the sticky tool any
+        // other tap makes a new note, also when one is still selected.
+        let wasEditing = editingId != nil
+        exitEditAndDeselect()
+        if !wasEditing, inputs.selectedTool.isStickyNoteMode {
             createNewSticky(at: location)
         }
     }
@@ -227,7 +225,6 @@ struct StickyNoteElementsOverlayView: View, Equatable {
         PageElementUndo.registerCreate(
             elementId: element.id,
             kind: .stickyNote,
-            canvas: inputs.canvasView,
             actionName: "Create Sticky"
         )
         // Mirror the stroke + shape auto-add trigger so dropping a
@@ -245,7 +242,6 @@ struct StickyNoteElementsOverlayView: View, Equatable {
         PageElementUndo.registerDelete(
             elementId: id,
             kind: .stickyNote,
-            canvas: inputs.canvasView,
             actionName: "Delete Sticky Note"
         )
         StickyNoteCommit.softDelete(elementId: id, context: modelContext)

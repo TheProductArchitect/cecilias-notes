@@ -1,16 +1,11 @@
 import Foundation
-import PencilKit
 import SwiftData
 
 /// Shared undo plumbing for non-stroke PageElements (shape, sticky
-/// note). PKCanvasView owns the page's undoManager because strokes
-/// historically registered their own undo via PencilKit; non-stroke
-/// element creates/deletes wire into the *same* manager so a single
-/// ⌘Z walks back through every page-level edit, regardless of which
-/// overlay produced it.
+/// note), recorded in the same list as ink (see `EditHistory`).
 enum PageElementUndo {
 
-    /// Register a create with the canvas undoManager. The first ⌘Z
+    /// Register a create with the edit history. The first ⌘Z
     /// soft-deletes the new element; the next ⌘⇧Z (redo) brings it
     /// back. Re-registers on each apply so a long undo/redo chain
     /// keeps walking back and forth as long as the user holds the
@@ -20,10 +15,9 @@ enum PageElementUndo {
     static func registerCreate(
         elementId: UUID,
         kind: ElementKind,
-        canvas: PKCanvasView?,
         actionName: String
     ) {
-        guard let manager = canvas?.undoManager else { return }
+        guard let manager = EditHistory.current else { return }
         registerToggle(
             elementId: elementId,
             kind: kind,
@@ -34,7 +28,7 @@ enum PageElementUndo {
         )
     }
 
-    /// Register a soft-delete with the canvas undoManager. First ⌘Z
+    /// Register a soft-delete with the edit history. First ⌘Z
     /// restores `deletedAt` to nil (the element returns); ⌘⇧Z
     /// (redo) re-soft-deletes it. Mirror image of `registerCreate` —
     /// the only difference is the initial `willDelete` polarity,
@@ -50,10 +44,9 @@ enum PageElementUndo {
     static func registerDelete(
         elementId: UUID,
         kind: ElementKind,
-        canvas: PKCanvasView?,
         actionName: String
     ) {
-        guard let manager = canvas?.undoManager else { return }
+        guard let manager = EditHistory.current else { return }
         registerToggle(
             elementId: elementId,
             kind: kind,
@@ -122,6 +115,7 @@ enum PageElementUndo {
                     #endif
                 }
                 postRefreshNotification(for: kind)
+                EditHistory.showPage?(element.pageId)
             }
         }
         manager.setActionName(actionName)

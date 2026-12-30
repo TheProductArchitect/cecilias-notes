@@ -9,9 +9,13 @@ struct CeciliasNotesMacApp: App {
     @StateObject private var themeManager = ThemeManager()
     @StateObject private var deepLink = DeepLinkRouter()
     @StateObject private var libraryVM = LibraryViewModel()
-    @State private var showOnboarding = !UserDefaults.standard.bool(forKey: "app.onboarding.completed")
+    @State private var showOnboarding: Bool
 
     init() {
+        PersonalIdentity.startCloudSync()
+        // Uses the name from the user's other device, if there is one.
+        PersonalIdentity.adoptCloudName()
+        _showOnboarding = State(initialValue: !UserDefaults.standard.bool(forKey: PersonalIdentity.onboardingCompletedKey))
         // Start MultipeerSyncService at app init so the Mac begins
         // advertising / browsing the `_cn-sync._tcp` service the
         // moment the app launches (matching the iPad behaviour in

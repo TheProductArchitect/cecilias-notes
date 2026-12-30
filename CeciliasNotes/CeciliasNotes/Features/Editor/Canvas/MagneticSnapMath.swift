@@ -52,8 +52,6 @@ nonisolated enum MagneticSnapMath {
 
     // MARK: - Cross-page hand-off
 
-    nonisolated enum PageEdge: Equatable { case top, bottom }
-
     /// One mounted page's vertical extent in content-view coordinates.
     nonisolated struct PageBand: Equatable {
         let index: Int
@@ -61,40 +59,13 @@ nonisolated enum MagneticSnapMath {
         let maxY: CGFloat
     }
 
-    /// Resolve the destination page (and, when magnetised, which edge
-    /// to pin to) for a cross-page element hand-off.
-    ///
-    /// 1. Strict containment: the projected Y lands inside a page →
-    ///    that page hosts the element at the free (in-page) fraction,
-    ///    `edge == nil`.
-    /// 2. Magnetic fallback: the drop landed in the inter-page gutter,
-    ///    or past the first/last page, so no band contains it. Rather
-    ///    than giving up — which reverted the element all the way to
-    ///    its origin — snap to the nearest page edge: the END
-    ///    (`.bottom`) of the page above the gap, or the BEGINNING
-    ///    (`.top`) of the page below it, whichever edge is closer to
-    ///    where the finger let go.
-    ///
-    /// Returns `nil` only when there are no bands at all.
-    static func resolveCrossPage(pointY: CGFloat, bands: [PageBand]) -> (band: PageBand, edge: PageEdge?)? {
-        if let contained = bands.first(where: { pointY >= $0.minY && pointY < $0.maxY }) {
-            return (contained, nil)
+    /// The page an element belongs to when dropped with its centre at
+    /// `centreY`: the one it is on, or the nearest when dropped between
+    /// pages. `nil` only when there are no pages.
+    static func page(atCentre centreY: CGFloat, bands: [PageBand]) -> PageBand? {
+        func distance(_ band: PageBand) -> CGFloat {
+            max(band.minY - centreY, centreY - band.maxY, 0)
         }
-        var best: (band: PageBand, dist: CGFloat, edge: PageEdge)?
-        for band in bands {
-            let hit: (dist: CGFloat, edge: PageEdge)?
-            if pointY < band.minY {
-                hit = (band.minY - pointY, .top)      // above page → its beginning
-            } else if pointY >= band.maxY {
-                hit = (pointY - band.maxY, .bottom)    // below page → its end
-            } else {
-                hit = nil
-            }
-            if let hit, best == nil || hit.dist < best!.dist {
-                best = (band, hit.dist, hit.edge)
-            }
-        }
-        guard let best else { return nil }
-        return (best.band, best.edge)
+        return bands.min { distance($0) < distance($1) }
     }
 }

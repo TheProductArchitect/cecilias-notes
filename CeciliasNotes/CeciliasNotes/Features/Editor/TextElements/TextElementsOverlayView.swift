@@ -105,6 +105,9 @@ struct TextElementsOverlayView: View, Equatable {
             ForEach(cachedElements, id: \.id) { element in
                 if let content = element.textContent {
                     elementContainer(element: element, content: content)
+                        // Text spans the page width and lies above notes
+                        // and images: with their tools taps must go through.
+                        .allowsHitTesting(allowsInteraction)
                 }
             }
         }
@@ -305,7 +308,6 @@ struct TextElementsOverlayView: View, Equatable {
         PageElementUndo.registerDelete(
             elementId: element.id,
             kind: .text,
-            canvas: inputs.canvasView,
             actionName: "Delete Text"
         )
         let now = Date()
@@ -371,14 +373,13 @@ struct TextElementsOverlayView: View, Equatable {
     // MARK: - Tap handling
 
     private func handleBackgroundTap(at location: CGPoint) {
-        // If currently editing or selected, an empty-area tap exits
-        // back to a neutral state first. Subsequent text-mode taps
-        // create new elements; cursor-mode taps just deselect.
-        if editingId != nil || selectedId != nil {
-            exitEditAndDeselect()
-            return
-        }
-        if inputs.selectedTool.isTextMode {
+        // A tap beside the text ends typing. With the text tool, any
+        // other tap starts a new text, also when one is still selected:
+        // text stays selected after typing, and a tap that only
+        // deselected it looked like the keyboard failing to open.
+        let wasEditing = editingId != nil
+        exitEditAndDeselect()
+        if !wasEditing, inputs.selectedTool.isTextMode {
             createNewElement(at: location)
         }
     }
@@ -396,7 +397,8 @@ struct TextElementsOverlayView: View, Equatable {
         // iPhone has no Pencil and no handle picker that needs
         // the intermediate state, so making the user tap twice
         // just to start typing is friction. Tap once → keyboard.
-        if DeviceCapabilities.isPhoneIdiom {
+        // The text tool on iPad works the same way.
+        if DeviceCapabilities.isPhoneIdiom || inputs.selectedTool.isTextMode {
             selectedId = element.id
             editingId  = element.id
             return
@@ -521,7 +523,6 @@ struct TextElementsOverlayView: View, Equatable {
         PageElementUndo.registerCreate(
             elementId: element.id,
             kind: .text,
-            canvas: inputs.canvasView,
             actionName: "Create Text"
         )
 

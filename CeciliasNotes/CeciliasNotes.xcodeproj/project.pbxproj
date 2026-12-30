@@ -168,6 +168,7 @@
 				RichText/RichTextStyle.swift,
 				RichText/TextElementSplitter.swift,
 				RichText/TextElementToolbar.swift,
+				FocusingTextView.swift,
 				TextEditorRepresentable.swift,
 				TextElementsOverlayView.swift,
 				TextElementView.swift,

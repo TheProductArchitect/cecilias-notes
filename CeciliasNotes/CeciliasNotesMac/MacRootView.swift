@@ -1,3 +1,4 @@
+import Combine
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
@@ -73,6 +74,13 @@ struct MacRootView: View {
             .sheet(isPresented: $showOnboarding) {
                 MacOnboardingView(isPresented: $showOnboarding)
                     .environment(\.theme, theme)
+            }
+            .onReceive(
+                NotificationCenter.default
+                    .publisher(for: NSUbiquitousKeyValueStore.didChangeExternallyNotification)
+                    .receive(on: DispatchQueue.main)
+            ) { _ in
+                if PersonalIdentity.adoptCloudName() { showOnboarding = false }
             }
             .onReceive(NotificationCenter.default.publisher(for: .macShowOnboarding)) { _ in
                 showOnboarding = true

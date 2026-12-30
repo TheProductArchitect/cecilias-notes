@@ -2,27 +2,8 @@ import Foundation
 import PencilKit
 import SwiftData
 
-/// The active page's mounted PKCanvasView — the anchor whose private
-/// UndoManager receives page-level undo registrations. Mirrors
-/// `EditorViewModel.canvasView` (kept in sync via its `didSet`) so
-/// element views that don't hold a viewModel reference (image /
-/// sticky / text handle gestures) can still register undo for their
-/// direct-manipulation commits.
-@MainActor
-enum ActivePageCanvas {
-    weak static var current: PKCanvasView?
-}
-
-/// Stable anchor object for lasso undo registrations. Registrations
-/// used to target the PKCanvasView itself — but the warm band
-/// RECYCLES canvases while scrolling, and NSUndoManager drops (or
-/// dangles) every action whose target is gone, so the lasso undo
-/// history silently died after a couple of pages of scrolling
-/// ("undo works for a while, then stops"). The canvas is still used
-/// to LOCATE the window's UndoManager at registration time; this
-/// object only gives the actions an editor-lifetime target.
-/// `EditorView` clears anchored actions on dismiss so entries can't
-/// outlive their notebook.
+/// Lasting target for undo steps: `UndoManager` drops steps whose target
+/// is gone, and canvases come and go while scrolling.
 final class LassoUndoAnchor {
     @MainActor static let shared = LassoUndoAnchor()
     private init() {}
@@ -37,9 +18,7 @@ final class LassoUndoAnchor {
 /// and after the op, undo = write back the before-state, redo = the
 /// after-state.
 ///
-/// Registered on the page canvas's private UndoManager (see
-/// `CeciliasNotesPKCanvasView.undoManager`) so the toolbar buttons
-/// and ⌘Z pick it up like every other page edit.
+/// Recorded in `EditHistory`.
 @MainActor
 enum LassoTransformUndo {
 
@@ -56,6 +35,10 @@ enum LassoTransformUndo {
         /// fields above are captured but unused for strokes (their
         /// element rect is the whole-page singleton).
         let strokeData: Data?
+        /// Text and sticky notes only.
+        let text: String?
+        let attributedText: Data?
+        let deletedAt: Date?
     }
 
     /// Snapshot the current state of the given elements. Call once
@@ -80,7 +63,10 @@ enum LassoTransformUndo {
                 normalizedWidth: el.normalizedWidth,
                 normalizedHeight: el.normalizedHeight,
                 rotation: el.rotation,
-                strokeData: el.kind == .stroke ? el.strokeContent?.strokeData : nil
+                strokeData: el.kind == .stroke ? el.strokeContent?.strokeData : nil,
+                text: el.textContent?.text ?? el.stickyNoteContent?.text,
+                attributedText: el.textContent?.attributedTextData,
+                deletedAt: el.deletedAt
             ))
         }
         return out
@@ -89,8 +75,7 @@ enum LassoTransformUndo {
     /// Convenience for single-element direct-manipulation commits
     /// (an element's own drag / resize / rotate handles, as opposed
     /// to the lasso chrome): capture the before-state, run the
-    /// mutation, capture the after-state, register. Anchors on the
-    /// active page's canvas.
+    /// mutation, capture the after-state, register.
     static func withUndo(
         elementId: UUID,
         actionName: String,
@@ -111,7 +96,6 @@ enum LassoTransformUndo {
         register(
             before: before,
             after: after,
-            canvas: ActivePageCanvas.current,
             actionName: actionName
         )
     }
@@ -121,10 +105,9 @@ enum LassoTransformUndo {
     static func register(
         before: [ElementSnapshot],
         after: [ElementSnapshot],
-        canvas: PKCanvasView?,
         actionName: String
     ) {
-        guard !before.isEmpty, let canvas, let manager = canvas.undoManager else { return }
+        guard !before.isEmpty, let manager = EditHistory.current else { return }
         // No-op commits (pinch ended at scale 1, drag clamped back to
         // the start) shouldn't burn an undo step.
         guard before != after else { return }
@@ -158,6 +141,24 @@ enum LassoTransformUndo {
         manager.setActionName(actionName)
     }
 
+    /// A page has one ink element. Drawing after all ink was deleted made a
+    /// new one; when the old one comes back, move the newer ink into it.
+    private static func absorbOtherInk(
+        into element: PageElement, content: StrokeContent, context: ModelContext
+    ) {
+        let pageId = element.pageId, elementId = element.id
+        let descriptor = FetchDescriptor<PageElement>(
+            predicate: #Predicate { $0.pageId == pageId && $0.id != elementId && $0.deletedAt == nil }
+        )
+        for other in (try? context.fetch(descriptor)) ?? [] where other.kind == .stroke {
+            if let data = other.strokeContent?.strokeData, let ink = try? PKDrawing(data: data), !ink.strokes.isEmpty,
+               let own = try? PKDrawing(data: content.strokeData) {
+                content.strokeData = own.appending(ink).dataRepresentation()
+            }
+            context.delete(other)
+        }
+    }
+
     /// Write a snapshot set back to the model, refresh caches and
     /// overlays, and drop the (now misplaced) selection chrome.
     private static func apply(_ snapshots: [ElementSnapshot]) {
@@ -170,17 +171,29 @@ enum LassoTransformUndo {
                 predicate: #Predicate<PageElement> { $0.id == id }
             )
             guard let el = (try? context.fetch(descriptor))?.first else { continue }
+            el.pageId           = snap.pageId
             el.normalizedX      = snap.normalizedX
             el.normalizedY      = snap.normalizedY
             el.normalizedWidth  = snap.normalizedWidth
             el.normalizedHeight = snap.normalizedHeight
             el.rotation         = snap.rotation
             el.updatedAt        = Date()
+            el.deletedAt        = snap.deletedAt
+            if let text = snap.text {
+                el.textContent?.attributedTextData = snap.attributedText
+                el.textContent?.text = text
+                el.stickyNoteContent?.text = text
+            }
             if let data = snap.strokeData, let content = el.strokeContent {
                 content.strokeData = data
                 content.updatedAt  = Date()
-                if let drawing = try? PKDrawing(data: data) {
-                    StrokeCache.shared.cache(drawing, forPage: snap.pageId)
+                if snap.deletedAt == nil {
+                    absorbOtherInk(into: el, content: content, context: context)
+                    if let drawing = try? PKDrawing(data: content.strokeData) {
+                        StrokeCache.shared.cache(drawing, forPage: snap.pageId)
+                    }
+                } else {
+                    StrokeCache.shared.invalidate(pageId: snap.pageId)
                 }
                 StrokeCommit.stampPage(pageId: snap.pageId, context: context)
                 strokePageIds.insert(snap.pageId)
@@ -223,5 +236,6 @@ enum LassoTransformUndo {
         // The chrome's cached bounds no longer match the restored
         // geometry — clear rather than showing a box around nothing.
         LassoSelectionState.shared.clear()
+        if let pageId = snapshots.first?.pageId { EditHistory.showPage?(pageId) }
     }
 }

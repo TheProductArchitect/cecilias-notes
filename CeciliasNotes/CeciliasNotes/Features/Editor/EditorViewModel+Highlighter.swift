@@ -118,18 +118,17 @@ extension EditorViewModel {
     ) {
         guard let canvas = canvasView else { return }
 
-        let undoManager = canvas.undoManager
-        undoManager?.beginUndoGrouping()
-
         // Strip the just-committed stroke.
         let beforeStrokes = canvas.drawing.strokes
         let afterStrokes = beforeStrokes.filter {
             $0.path.creationDate != target.path.creationDate
         }
         guard afterStrokes.count == beforeStrokes.count - 1 else {
-            undoManager?.endUndoGrouping()
             return
         }
+        history.beginUndoGrouping()
+        defer { history.endUndoGrouping() }
+        (canvas as? CeciliasNotesPKCanvasView)?.hasUserInput = true
         canvas.drawing = PKDrawing(strokes: afterStrokes)
 
         // Commit the V6 highlight element(s). v1 ships single-
@@ -137,7 +136,8 @@ extension EditorViewModel {
         // multi-line support is a follow-up that splits
         // `selection.selectionsByLine()` and passes the resulting
         // per-line rects into `HighlightCommit.createHighlights`.
-        let createdIds = HighlightCommit.createHighlights(
+        // Both changes are recorded as one undo step.
+        HighlightCommit.createHighlights(
             rects: [normalizedBounds],
             pdfPageContentId: pdfPageContentId,
             pageId: currentPage.id,
@@ -146,40 +146,6 @@ extension EditorViewModel {
             colorVariant: "yellow",
             capturedText: selectedText
         )
-
-        undoManager?.registerUndo(withTarget: canvas) { canvasTarget in
-            var restored = canvasTarget.drawing.strokes
-            restored.append(target)
-            restored.sort { $0.path.creationDate < $1.path.creationDate }
-            canvasTarget.drawing = PKDrawing(strokes: restored)
-            // Soft-delete the highlight rows created above.
-            let context = StorageService.shared.context
-            for elementId in createdIds {
-                let descriptor = FetchDescriptor<PageElement>(
-                    predicate: #Predicate { $0.id == elementId }
-                )
-                if let element = try? context.fetch(descriptor).first {
-                    element.deletedAt = Date()
-                    element.updatedAt = Date()
-                }
-            }
-            do {
-                try context.save()
-            } catch {
-                #if DEBUG
-                dlog("[Highlighter] undo soft-delete SAVE FAILED: \(error)")
-                #endif
-            }
-            NotificationCenter.default.post(
-                name: .highlightElementsChanged, object: nil
-            )
-        }
-        switch style {
-        case .highlight:     undoManager?.setActionName("Highlight")
-        case .underline:     undoManager?.setActionName("Underline")
-        case .strikethrough: undoManager?.setActionName("Strikethrough")
-        }
-        undoManager?.endUndoGrouping()
     }
 
     /// Look up the V6 PDF page element backing the current page.

@@ -533,4 +533,120 @@ final class LassoUITests: XCTestCase {
         XCTAssertFalse(trashBadge.waitForExistence(timeout: 3),
                        "Tapping the deleted shape's spot should select nothing")
     }
+
+    // MARK: Manual test feedback
+
+    /// Share of dark pixels in a part of the window.
+    @MainActor
+    private func ink(in area: CGRect, of app: XCUIApplication) throws -> Double {
+        let image = try XCTUnwrap(app.windows.firstMatch.screenshot().image.cgImage)
+        let crop = try XCTUnwrap(image.cropping(to: CGRect(
+            x: area.minX * CGFloat(image.width), y: area.minY * CGFloat(image.height),
+            width: area.width * CGFloat(image.width), height: area.height * CGFloat(image.height))))
+        var pixels = [UInt8](repeating: 0, count: crop.width * crop.height)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: crop.width, height: crop.height, bitsPerComponent: 8,
+            bytesPerRow: crop.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        return Double(pixels.filter { $0 < 110 }.count) / Double(pixels.count)
+    }
+
+    /// Lassoed ink moves with the finger, stays where it is dropped, and
+    /// undo and redo work on it.
+    @MainActor
+    func test_lasso_movesInk() throws {
+        let app = makeApp()
+        app.launch()
+        completeOnboarding(name: "Move", in: app)
+        openFreshNotebook(in: app)
+        let window = app.windows.firstMatch
+        func point(_ x: Double, _ y: Double) -> XCUICoordinate {
+            window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+        }
+        selectTool(named: "Pen", in: app)
+        point(0.35, 0.32).press(forDuration: 0.05, thenDragTo: point(0.50, 0.38))
+        point(0.35, 0.36).press(forDuration: 0.05, thenDragTo: point(0.50, 0.32))
+        let old = CGRect(x: 0.36, y: 0.32, width: 0.13, height: 0.06)
+        let new = old.offsetBy(dx: 0, dy: 0.25)
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertGreaterThan(try ink(in: old, of: app), 0.002)
+
+        selectTool(named: "Lasso", in: app)
+        XCTAssertTrue(lassoAcross(from: CGVector(dx: 0.30, dy: 0.28), to: CGVector(dx: 0.56, dy: 0.42), in: app))
+        point(0.43, 0.35).press(forDuration: 0.1, thenDragTo: point(0.43, 0.60),
+                                withVelocity: 300, thenHoldForDuration: 2)
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertGreaterThan(try ink(in: new, of: app), 0.002, "ink is where it was dropped")
+        XCTAssertLessThan(try ink(in: old, of: app), 0.0005, "nothing is left behind")
+
+        let undo = app.buttons["arrow.uturn.backward"].firstMatch
+        XCTAssertTrue(waitUntilEnabled(undo, timeout: 3))
+        undo.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertGreaterThan(try ink(in: old, of: app), 0.002, "undo moves it back")
+        XCTAssertLessThan(try ink(in: new, of: app), 0.0005)
+        let redo = app.buttons["arrow.uturn.forward"].firstMatch
+        XCTAssertTrue(waitUntilEnabled(redo, timeout: 3))
+        redo.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertGreaterThan(try ink(in: new, of: app), 0.002, "redo moves it again")
+    }
+
+    /// A recording follows the finger and stays where it is dropped.
+    @MainActor
+    func test_recording_followsTheFinger() throws {
+        let app = makeApp()
+        app.launch()
+        completeOnboarding(name: "Audio", in: app)
+        openFreshNotebook(in: app)
+        app.buttons["mic"].firstMatch.tap()
+        let voiceNote = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Voice note'")).firstMatch
+        XCTAssertTrue(voiceNote.waitForExistence(timeout: 8))
+        voiceNote.tap()
+        let stops = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR identifier == %@", "Stop recording", "stop.fill"))
+        XCTAssertTrue(stops.firstMatch.waitForExistence(timeout: 12))
+        Thread.sleep(forTimeInterval: 2)
+        // The big round button: it must react to the first tap.
+        stops.allElementsBoundByIndex.max { $0.frame.width < $1.frame.width }?.tap()
+        let clip = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH 'Audio recording'")).firstMatch
+        XCTAssertTrue(clip.waitForExistence(timeout: 12))
+        selectTool(named: "Cursor", in: app)
+        Thread.sleep(forTimeInterval: 1)
+
+        let before = clip.frame
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: before.maxX - 40, dy: before.midY))
+        start.tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 240)),
+                    withVelocity: 60, thenHoldForDuration: 0.5)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(clip.frame.midY - before.midY, 240, accuracy: 15)
+    }
+
+    /// The keyboard opens every time, for text and for sticky notes.
+    @MainActor
+    func test_keyboard_opensForTextAndStickyNotes() throws {
+        let app = makeApp()
+        app.launch()
+        completeOnboarding(name: "Keys", in: app)
+        openFreshNotebook(in: app)
+        let window = app.windows.firstMatch
+        for tool in ["Text", "Sticky Note"] {
+            for round in 1...3 {
+                selectTool(named: tool, in: app)
+                let y = (tool == "Text" ? 0.22 : 0.28) + Double(round) * 0.06
+                let x = tool == "Text" ? 0.42 : 0.2 + Double(round) * 0.14
+                window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "\(tool), round \(round)")
+                let word = "\(tool.prefix(4))\(round)"
+                app.typeText(word)
+                window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.17)).tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), "\(tool), round \(round)")
+                XCTAssertTrue(waitForText(word, present: true, timeout: 4, in: app), "\(tool), round \(round)")
+            }
+        }
+    }
 }

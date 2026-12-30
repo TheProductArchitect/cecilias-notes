@@ -75,6 +75,7 @@ struct AudioElementView: View {
                 elementId: element.id,
                 content: content,
                 hasTranscript: hasTranscript,
+                isSelected: allowsSelection && isSelected,
                 isRecordingActive: $isRecordingActive,
                 onCopy: copyTranscript,
                 onShare: shareTranscript,
@@ -265,7 +266,7 @@ struct AudioElementView: View {
     // MARK: - Gestures
 
     private var bodyDragGesture: some Gesture {
-        DragGesture(minimumDistance: 4)
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
             .onChanged { value in
                 dragOffset = CGSize(width: 0, height: value.translation.height)
             }
@@ -273,15 +274,17 @@ struct AudioElementView: View {
                 let dyNorm = value.translation.height / pageSize.height
                 let maxY = max(0, 1 - element.normalizedHeight)
                 let centeredNormX = max(0, (1.0 - element.normalizedWidth) / 2.0)
-                element.normalizedX = centeredNormX
-                element.normalizedY = max(0, min(maxY, element.normalizedY + Double(dyNorm)))
-                element.updatedAt   = Date()
+                LassoTransformUndo.withUndo(elementId: element.id, actionName: "Move Recording") {
+                    element.normalizedX = centeredNormX
+                    element.normalizedY = max(0, min(maxY, element.normalizedY + Double(dyNorm)))
+                    element.updatedAt   = Date()
+                }
                 dragOffset = .zero
             }
     }
 
     private func resizeGesture(for corner: Corner) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
             .onChanged { value in
                 resizeDelta = ResizeDelta(corner: corner, translation: value.translation)
             }
@@ -322,6 +325,7 @@ private struct AudioElementStripContent: View {
     let elementId: UUID
     @Bindable var content: AudioContent
     let hasTranscript: Bool
+    let isSelected: Bool
     @Binding var isRecordingActive: Bool
     let onCopy: () -> Void
     let onShare: () -> Void
@@ -410,22 +414,26 @@ private struct AudioElementStripContent: View {
                 )
         )
         .contextMenu {
-            if hasTranscript {
-                Button {
-                    onCopy()
-                } label: {
-                    Label("Copy Transcript", systemImage: "doc.on.doc")
+            // Not while selected: the menu's long press would fight the drag,
+            // and the toolbar has the same actions.
+            if !isSelected {
+                if hasTranscript {
+                    Button {
+                        onCopy()
+                    } label: {
+                        Label("Copy Transcript", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        onShare()
+                    } label: {
+                        Label("Share Transcript…", systemImage: "square.and.arrow.up")
+                    }
                 }
-                Button {
-                    onShare()
+                Button(role: .destructive) {
+                    onDelete()
                 } label: {
-                    Label("Share Transcript…", systemImage: "square.and.arrow.up")
+                    Label("Delete Recording", systemImage: "trash")
                 }
-            }
-            Button(role: .destructive) {
-                onDelete()
-            } label: {
-                Label("Delete Recording", systemImage: "trash")
             }
         }
         .accessibilityLabel(A11y.audioLabel(
@@ -468,7 +476,7 @@ private struct AudioElementStripContent: View {
                         .strokeBorder(Color.red.opacity(0.5), lineWidth: 1)
                 )
         )
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Recording in progress")
     }
 

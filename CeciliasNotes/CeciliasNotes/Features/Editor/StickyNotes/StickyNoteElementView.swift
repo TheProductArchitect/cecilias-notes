@@ -65,6 +65,9 @@ struct StickyNoteElementView: View {
 
     // MARK: - Body
 
+    /// The note when editing began, for one undo step per edit.
+    @State private var beforeEditing: [LassoTransformUndo.ElementSnapshot] = []
+
     var body: some View {
         let base = baseRect
         let displayed = displayedRect(base: base)
@@ -98,7 +101,7 @@ struct StickyNoteElementView: View {
                 // (shows chrome); long press followed by drag moves the card.
                 .highPriorityGesture(
                     LongPressGesture(minimumDuration: 0.35)
-                        .sequenced(before: DragGesture(minimumDistance: 4))
+                        .sequenced(before: DragGesture(minimumDistance: 4, coordinateSpace: .named(PageOverlaysContainer.dragSpace)))
                         .onChanged { value in
                             switch value {
                             case .first(true):
@@ -133,7 +136,7 @@ struct StickyNoteElementView: View {
                 // `minimumDistance: 4` keeps a clean tap (→ edit)
                 // from being mistaken for a no-op drag.
                 .simultaneousGesture(
-                    DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                    DragGesture(minimumDistance: 4, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
                         .onChanged { value in
                             guard isSelected, !isEditing else { return }
                             dragOffset = value.translation
@@ -174,9 +177,18 @@ struct StickyNoteElementView: View {
         }
         .frame(width: pageSize.width, height: pageSize.height,
                alignment: .topLeading)
-        .onChange(of: isSelected) { oldValue, newValue in
-        }
-        .onChange(of: isEditing) { oldValue, newValue in
+        .onAppear { if isEditing { beforeEditing = snapshot() } }
+        .onChange(of: isEditing) { _, nowEditing in
+            if nowEditing {
+                beforeEditing = snapshot()
+            } else {
+                if beforeEditing.first?.text != content.text {
+                    LassoTransformUndo.register(
+                        before: beforeEditing, after: snapshot(), actionName: "Edit Sticky Note"
+                    )
+                }
+                beforeEditing = []
+            }
         }
         .onChange(of: content.text) { _, _ in
             content.updatedAt = Date()
@@ -186,6 +198,10 @@ struct StickyNoteElementView: View {
             content.updatedAt = Date()
             element.updatedAt = Date()
         }
+    }
+
+    private func snapshot() -> [LassoTransformUndo.ElementSnapshot] {
+        LassoTransformUndo.capture(elementIds: [element.id], context: StorageService.shared.context)
     }
 
     // MARK: - Geometry
@@ -389,7 +405,7 @@ struct StickyNoteElementView: View {
         // view's `.position` via `dragOffset`; a local-space drag
         // feeds back on itself as the view moves under the finger,
         // causing the jittery non-smooth move.
-        DragGesture(minimumDistance: 2, coordinateSpace: .global)
+        DragGesture(minimumDistance: 2, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
             .onChanged { value in
                 if dragOffset == .zero {
                 }
@@ -433,7 +449,7 @@ struct StickyNoteElementView: View {
     }
 
     private func resizeGesture(for corner: Corner) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
             .onChanged { value in
                 if resizeDelta == nil {
                 }

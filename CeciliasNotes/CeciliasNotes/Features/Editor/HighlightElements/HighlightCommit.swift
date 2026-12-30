@@ -82,13 +82,12 @@ enum HighlightCommit {
         // One grouped undo entry for the whole multi-line highlight
         // — a single ⌘Z removes every rect, matching how the user
         // perceives the gesture (one highlight, not N lines).
-        if let manager = canvas?.undoManager {
+        if let manager = EditHistory.current {
             manager.beginUndoGrouping()
             for id in createdIds {
                 PageElementUndo.registerCreate(
                     elementId: id,
                     kind: .highlight,
-                    canvas: canvas,
                     actionName: "Highlight"
                 )
             }

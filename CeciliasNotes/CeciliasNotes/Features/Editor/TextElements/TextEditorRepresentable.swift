@@ -27,8 +27,8 @@ struct TextEditorRepresentable: UIViewRepresentable {
         Coordinator(self)
     }
 
-    func makeUIView(context: Context) -> UITextView {
-        let tv = UITextView()
+    func makeUIView(context: Context) -> FocusingTextView {
+        let tv = FocusingTextView()
         tv.delegate                  = context.coordinator
         tv.backgroundColor           = .clear
         tv.isScrollEnabled           = false
@@ -55,7 +55,7 @@ struct TextEditorRepresentable: UIViewRepresentable {
         return tv
     }
 
-    func updateUIView(_ tv: UITextView, context: Context) {
+    func updateUIView(_ tv: FocusingTextView, context: Context) {
         // Read-only devices (iPhone) never go editable, regardless
         // of what the parent thinks `isEditing` is. The text view
         // still renders its attributed string; it just won't
@@ -77,14 +77,10 @@ struct TextEditorRepresentable: UIViewRepresentable {
         controller.updateDefaultInk(textColor)
 
         // Drive first-responder from the editing flag.
-        if isEditing && !tv.isFirstResponder {
-            DispatchQueue.main.async { tv.becomeFirstResponder() }
-        } else if !isEditing && tv.isFirstResponder {
-            DispatchQueue.main.async { tv.resignFirstResponder() }
-        }
+        tv.wantsFocus = isEditing && DeviceCapabilities.canMutate
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView tv: UITextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView tv: FocusingTextView, context: Context) -> CGSize? {
         guard let proposedWidth = proposal.width, proposedWidth > 0 else {
             return nil
         }
@@ -148,6 +144,7 @@ struct TextEditorRepresentable: UIViewRepresentable {
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            (textView as? FocusingTextView)?.wantsFocus = false
             if parent.isEditing {
                 DispatchQueue.main.async { self.parent.isEditing = false }
             }

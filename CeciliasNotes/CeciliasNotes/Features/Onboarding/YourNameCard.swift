@@ -73,6 +73,7 @@ struct YourNameCard: View {
             validationError = false
             updateAppIcon(for: "")
             PersonalIdentity.mirrorNameToAppGroup("")
+            PersonalIdentity.removeNameFromCloud()
             return
         }
 

@@ -60,6 +60,8 @@ struct TextElementView: View {
     /// dictation appending to `content.text`) are picked up via the
     /// `onChange(of: content.text)` handler.
     @State private var didSeed: Bool = false
+    /// The element when editing began, for one undo step per edit.
+    @State private var beforeEditing: [LassoTransformUndo.ElementSnapshot] = []
     /// Transient vertical drag delta — applied live to the displayed
     /// position and committed to `element.normalizedY` on `.onEnded`.
     /// Text blocks span the full content width so only the Y axis moves.
@@ -147,7 +149,7 @@ struct TextElementView: View {
     /// Drag gesture active when the block is selected but not being edited.
     /// Text blocks only move vertically (full-width layout, no horizontal resize).
     private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 4)
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
             .onChanged { value in
                 dragOffsetY = value.translation.height
             }
@@ -207,6 +209,7 @@ struct TextElementView: View {
         .onAppear {
             seedIfNeeded()
             remeasureContentHeight()
+            if isEditing { beforeEditing = snapshot() }
         }
         .onChange(of: attributed) { _, newValue in
             // Fires on EVERY keystroke. Re-measuring the full layout
@@ -245,7 +248,9 @@ struct TextElementView: View {
             }
         }
         .onChange(of: isEditing) { _, nowEditing in
-            if !nowEditing {
+            if nowEditing {
+                beforeEditing = snapshot()
+            } else {
                 // Commit any debounced keystrokes FIRST — the
                 // splitter below reads `content.text` /
                 // `attributedTextData` and must see the final text.
@@ -269,13 +274,23 @@ struct TextElementView: View {
                     attributed = decodeAttributed(from: content)
                         ?? makeAttributed(from: content.text)
                     syncStoredHeight()
+                } else if beforeEditing.first?.text != content.text
+                            || beforeEditing.first?.attributedText != content.attributedTextData {
+                    LassoTransformUndo.register(
+                        before: beforeEditing, after: snapshot(), actionName: "Edit Text"
+                    )
                 }
+                beforeEditing = []
             }
         }
         .onChange(of: content.size) { _, _ in
             content.updatedAt = Date()
             element.updatedAt = Date()
         }
+    }
+
+    private func snapshot() -> [LassoTransformUndo.ElementSnapshot] {
+        LassoTransformUndo.capture(elementIds: [element.id], context: StorageService.shared.context)
     }
 
     // MARK: - Seed / persist

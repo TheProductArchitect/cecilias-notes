@@ -79,8 +79,9 @@ struct EditorView: View {
             // flight. Sits above the page content but below modal
             // sheets (zIndex 150 < 200 reserved for legacy lecture
             // overlay which is now gone).
+            // No `allowsHitTesting(isRecording)` here: this view does not
+            // observe the session, so Stop would stay dead to taps.
             FloatingRecordingControls()
-                .allowsHitTesting(RecordingSession.shared.state.isRecording)
                 .zIndex(150)
         }
         // Tapping the floating recording timer scrolls the canvas
@@ -296,14 +297,6 @@ struct EditorView: View {
                         EditorToolbarView(
                             viewModel: viewModel,
                             onBack: {
-                                // Lasso undo entries are anchored to
-                                // the editor-lifetime LassoUndoAnchor
-                                // (not the recycled canvases). Clear
-                                // them on exit so a stale entry can't
-                                // mutate this notebook's elements from
-                                // inside another notebook.
-                                viewModel.canvasView?.undoManager?
-                                    .removeAllActions(withTarget: LassoUndoAnchor.shared)
                                 onDismiss()
                             },
                             onUndo: undo,
@@ -963,10 +956,8 @@ struct EditorView: View {
 
     // MARK: Undo / redo state polling
 
-    /// PKCanvasView's undoManager doesn't publish state cleanly — global
-    /// NSUndoManager notifications fire multiple times per stroke and
-    /// cause SwiftUI re-renders that disrupt PencilKit's stroke-commit
-    /// (the live preview gets stuck on screen as a "shadow" of the pen).
+    /// Undo state isn't published, and updating it during a stroke would
+    /// disturb PencilKit.
     ///
     /// A fixed 200ms timer is the pragmatic alternative: it never fires
     /// during a stroke commit, only between them, and the user-perceived
@@ -974,9 +965,8 @@ struct EditorView: View {
     private func startUndoStateTimer() {
         undoTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
             DispatchQueue.main.async {
-                guard let mgr = viewModel.canvasView?.undoManager else { return }
-                if canUndo != mgr.canUndo { canUndo = mgr.canUndo }
-                if canRedo != mgr.canRedo { canRedo = mgr.canRedo }
+                if canUndo != viewModel.canUndo { canUndo = viewModel.canUndo }
+                if canRedo != viewModel.canRedo { canRedo = viewModel.canRedo }
             }
         }
     }
@@ -984,27 +974,25 @@ struct EditorView: View {
     // MARK: Toolbar callbacks
 
     private func undo() {
-        let mgr = viewModel.canvasView?.undoManager
-        dlog("[Undo] toolbar undo tapped — canUndo=\(mgr?.canUndo ?? false)")
-        mgr?.undo()
+        dlog("[Undo] toolbar undo tapped — canUndo=\(viewModel.canUndo)")
+        viewModel.undo()
         // The 200ms state poll leaves both buttons stale right after
         // a tap — a quick undo-then-redo landed on a still-disabled
         // redo button and silently no-oped, which read as "redo
         // doesn't work" (and rapid multi-undo as "undo sometimes
         // doesn't work"). Refresh synchronously so the very next tap
         // sees the truth.
-        canUndo = mgr?.canUndo ?? false
-        canRedo = mgr?.canRedo ?? false
+        canUndo = viewModel.canUndo
+        canRedo = viewModel.canRedo
         viewModel.scheduleAutosave()
         viewModel.pulseInteraction(.undoRedo)
     }
 
     private func redo() {
-        let mgr = viewModel.canvasView?.undoManager
-        dlog("[Undo] toolbar redo tapped — canRedo=\(mgr?.canRedo ?? false)")
-        mgr?.redo()
-        canUndo = mgr?.canUndo ?? false
-        canRedo = mgr?.canRedo ?? false
+        dlog("[Undo] toolbar redo tapped — canRedo=\(viewModel.canRedo)")
+        viewModel.redo()
+        canUndo = viewModel.canUndo
+        canRedo = viewModel.canRedo
         viewModel.scheduleAutosave()
         viewModel.pulseInteraction(.undoRedo)
     }

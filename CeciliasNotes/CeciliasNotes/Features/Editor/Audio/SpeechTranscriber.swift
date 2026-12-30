@@ -61,7 +61,7 @@ actor SpeechTranscriber {
         #if DEBUG
         dlog("[Audio] 7. speech permission granted=\(permission)")
         #endif
-        guard permission, let recognizer = makeSupportedRecognizer() else {
+        guard permission, let recognizer = Self.makeSupportedRecognizer() else {
             #if DEBUG
             dlog("[Audio] 7b. no supported recognizer — bailing. permission=\(permission)")
             #endif
@@ -131,24 +131,42 @@ actor SpeechTranscriber {
 
     // MARK: - Post-recording file transcription
 
-    /// Run on-device speech recognition over an M4A file and return
-    /// the result without persisting anything. Used by the
-    /// transcript-only recording path (Settings: "Save audio clips"
-    /// off, "Generate transcripts" on) which discards the audio file
-    /// after extracting the transcript.
+    /// Transcribe a recording on the device without saving anything.
     func transcribeFile(url: URL) async -> (text: String, segments: [TranscriptionSegment])? {
-        guard await requestSpeechPermission(),
-              let recognizer = makeSupportedRecognizer()
-        else { return nil }
+        guard let (text, words) = await recognize(url: url) else { return nil }
+        return (text, words.map {
+            TranscriptionSegment(word: $0.text, startTime: $0.startTime, endTime: $0.endTime, confidence: 1)
+        })
+    }
 
+    /// Transcribe a recording and store the text in the `AudioContent` row
+    /// `annotationId`. With `keepsFuller`, a result that misses much of the
+    /// text already there is not used.
+    func transcribe(url: URL, annotationId: UUID, keepsFuller: Bool = false) async {
+        guard let (text, words) = await recognize(url: url), !text.isEmpty else { return }
+        let timing = words.last.map { TimingMap(words: words, totalDuration: $0.endTime, version: 1) }
+        await MainActor.run {
+            AudioElementCommit.updateTranscript(
+                contentId: annotationId, transcript: text, timingMap: timing, keepsFuller: keepsFuller
+            )
+        }
+    }
+
+    private func recognize(url: URL) async -> (text: String, words: [TimingMap.Word])? {
+        guard await requestSpeechPermission() else { return nil }
+        if #available(iOS 26.0, macOS 26.0, *),
+           let output = await SpeechAnalysis.transcribe(url: url, locales: Self.locales), !output.text.isEmpty {
+            return (output.text, output.words)
+        }
+        guard let recognizer = Self.makeSupportedRecognizer() else { return nil }
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults  = false
-        request.requiresOnDeviceRecognition = true
+        request.requiresOnDeviceRecognition = true      // CRITICAL: no network
         request.addsPunctuation             = true
         request.taskHint                    = Self.currentTaskHint()
 
         return await withCheckedContinuation { continuation in
-            let cont = SpeechResultOnce(continuation)
+            let cont = SpeechResultOnce<(text: String, words: [TimingMap.Word])?>(continuation)
             // `@Sendable`: Speech calls back on its own queue, so the
             // closure must not inherit this actor's isolation.
             recognizer.recognitionTask(with: request) { @Sendable result, error in
@@ -156,76 +174,14 @@ actor SpeechTranscriber {
                     if error != nil { cont.resume(returning: nil) }
                     return
                 }
-                let text = result.bestTranscription.formattedString
-                let segs = result.bestTranscription.segments.map {
-                    TranscriptionSegment(
-                        word:       $0.substring,
-                        startTime:  $0.timestamp,
-                        endTime:    $0.timestamp + $0.duration,
-                        confidence: $0.confidence
-                    )
-                }
-                cont.resume(returning: (text: text, segments: segs))
-            }
-        }
-    }
-
-    /// Transcribes an M4A file and writes the transcript onto the
-    /// V6 `AudioContent` row keyed by `annotationId`.
-    ///
-    /// Step 5: dropped the amplitude-extraction write — the V5
-    /// `AudioRecord.amplitudes` field is gone and the new
-    /// `AudioElementView` strip uses a time-based progress bar
-    /// rather than a waveform. Amplitude data can come back when a
-    /// real waveform widget ships.
-    func transcribe(url: URL, annotationId: UUID) async {
-        // Speech recognition — on-device only
-        let permission = await requestSpeechPermission()
-        guard permission, let recognizer = makeSupportedRecognizer() else { return }
-
-        let request = SFSpeechURLRecognitionRequest(url: url)
-        request.shouldReportPartialResults  = false
-        request.requiresOnDeviceRecognition = true      // CRITICAL: no network
-        request.addsPunctuation             = true
-        request.taskHint                    = Self.currentTaskHint()
-
-        typealias RecogResult = (text: String, timingMap: TimingMap?)
-        let recognitionResult: RecogResult? = await withCheckedContinuation { continuation in
-            let cont = SpeechResultOnce(continuation)
-            recognizer.recognitionTask(with: request) { @Sendable result, error in
-                if error != nil {
-                    cont.resume(returning: nil)
-                    return
-                }
-                guard let result, result.isFinal else { return }
-                let text = result.bestTranscription.formattedString
-                let segs = result.bestTranscription.segments
-                let words: [TimingMap.Word] = segs.map { seg in
+                let words = result.bestTranscription.segments.map {
                     TimingMap.Word(
-                        text:      seg.substring,
-                        startTime: seg.timestamp,
-                        endTime:   seg.timestamp + seg.duration,
-                        charStart: seg.substringRange.location,
-                        charLength: seg.substringRange.length
+                        text: $0.substring, startTime: $0.timestamp, endTime: $0.timestamp + $0.duration,
+                        charStart: $0.substringRange.location, charLength: $0.substringRange.length
                     )
                 }
-                let totalDuration = segs.last.map { $0.timestamp + $0.duration } ?? 0
-                let timing = words.isEmpty ? nil : TimingMap(
-                    words: words,
-                    totalDuration: totalDuration,
-                    version: 1
-                )
-                cont.resume(returning: (text: text, timingMap: timing))
+                cont.resume(returning: (result.bestTranscription.formattedString, words))
             }
-        }
-        guard let r = recognitionResult, !r.text.isEmpty else { return }
-
-        await MainActor.run {
-            AudioElementCommit.updateTranscript(
-                contentId: annotationId,
-                transcript: r.text,
-                timingMap: r.timingMap
-            )
         }
     }
 
@@ -239,22 +195,15 @@ actor SpeechTranscriber {
         }
     }
 
-    private func makeSupportedRecognizer() -> SFSpeechRecognizer? {
-        // 1. User-chosen locale from Settings (Audio & Transcription).
+    /// Languages to try: the one chosen in Settings, the system's, US English.
+    nonisolated static var locales: [Locale] {
         let chosen = UserDefaults.standard.string(forKey: "ceciliasnotes.transcription.locale") ?? ""
-        if !chosen.isEmpty,
-           let r = SFSpeechRecognizer(locale: Locale(identifier: chosen)),
-           r.supportsOnDeviceRecognition {
-            return r
-        }
-        // 2. System current locale.
-        if let r = SFSpeechRecognizer(locale: .current), r.supportsOnDeviceRecognition {
-            return r
-        }
-        // 3. Fallback to en-US.
-        if let r = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-           r.supportsOnDeviceRecognition {
-            return r
+        return (chosen.isEmpty ? [] : [Locale(identifier: chosen)]) + [.current, Locale(identifier: "en-US")]
+    }
+
+    nonisolated static func makeSupportedRecognizer() -> SFSpeechRecognizer? {
+        for locale in locales {
+            if let r = SFSpeechRecognizer(locale: locale), r.supportsOnDeviceRecognition { return r }
         }
         return nil
     }

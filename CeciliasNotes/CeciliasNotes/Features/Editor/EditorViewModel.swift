@@ -182,30 +182,30 @@ final class EditorViewModel: ObservableObject {
 
     // MARK: Drawing accessor — set by CanvasContainerView coordinator after makeUIView
     weak var canvasView: PKCanvasView? {
-        didSet { ActivePageCanvas.current = canvasView }
+        didSet {
+            guard canvasView != nil else { return }
+            EditHistory.current = history
+            EditHistory.showPage = { [weak self] in self?.showPage($0) }
+        }
     }
 
-    /// Session-stable per-page undo stacks. Each warm-band
-    /// `CeciliasNotesPKCanvasView` is short-lived (unmounted when the
-    /// page leaves the band), but PencilKit and `PageElementUndo` both
-    /// register into `canvas.undoManager`. Owning the managers here —
-    /// and reinjecting the SAME instance on every remount — keeps
-    /// last-in-first-out across scroll: a delete or stroke registered
-    /// before a canvas recycle stays on top of the stack the toolbar
-    /// undoes next. Cleared on editor dismiss so a reopened notebook
-    /// starts fresh.
-    private var pageUndoManagers: [UUID: UndoManager] = [:]
-
-    /// The undo manager for `pageId`, created on first use. Mounted
-    /// canvases assign the result to
-    /// `CeciliasNotesPKCanvasView.pageUndoManager` before the canvas
-    /// is interactive.
-    func undoManager(forPage pageId: UUID) -> UndoManager {
-        if let existing = pageUndoManagers[pageId] { return existing }
+    /// Undo list for the whole notebook (see `EditHistory`).
+    let history: UndoManager = {
         let manager = UndoManager()
-        pageUndoManagers[pageId] = manager
+        manager.levelsOfUndo = 100
         return manager
+    }()
+
+    /// Undo typing while a text field is being edited, otherwise the
+    /// notebook's latest change.
+    private var activeUndoManager: UndoManager {
+        if let typing = FocusingTextView.focused?.undoManager, typing.canUndo || typing.canRedo { return typing }
+        return history
     }
+    var canUndo: Bool { activeUndoManager.canUndo }
+    var canRedo: Bool { activeUndoManager.canRedo }
+    func undo() { activeUndoManager.undo() }
+    func redo() { activeUndoManager.redo() }
 
     /// Transport struct for the normalised tap location the user
     /// wants the imported image centred on. Used as the `at:`
@@ -320,7 +320,6 @@ final class EditorViewModel: ObservableObject {
             PageElementUndo.registerCreate(
                 elementId: element.id,
                 kind: .image,
-                canvas: self.canvasView,
                 actionName: "Insert Image"
             )
             NotificationCenter.default.post(
@@ -1309,10 +1308,10 @@ final class EditorViewModel: ObservableObject {
         case .tool(let identity):
             selectTool(identity: identity)
         case .undo:
-            canvasView?.undoManager?.undo()
+            undo()
             scheduleAutosave()
         case .redo:
-            canvasView?.undoManager?.redo()
+            redo()
             scheduleAutosave()
         case .toggleFocus, .exitFocus:
             toggleFocusMode()
@@ -1458,18 +1457,14 @@ final class EditorViewModel: ObservableObject {
         selectedTool = .eraser(mode: mode == .pixel ? .wholeStroke : .pixel)
     }
 
-    /// Clears all PencilKit ink on the current page. Registered with the canvas
-    /// undoManager so ⌘Z restores the strokes. Does not touch media or text blocks.
+    /// Clears all PencilKit ink on the current page. The canvas records
+    /// the change, so undo restores the strokes. Does not touch media or text blocks.
     func eraseCurrentPage() {
         guard let canvas = canvasView else { return }
         let previous = canvas.drawing
         guard !previous.strokes.isEmpty else { return }
 
-        canvas.undoManager?.registerUndo(withTarget: canvas) { target in
-            target.drawing = previous
-        }
-        canvas.undoManager?.setActionName("Erase Page")
-
+        (canvas as? CeciliasNotesPKCanvasView)?.hasUserInput = true
         canvas.drawing = PKDrawing()
         StrokeCache.shared.cache(canvas.drawing, forPage: currentPage.id)
         savePage(currentPage, drawing: canvas.drawing)
@@ -2481,6 +2476,52 @@ final class EditorViewModel: ObservableObject {
     /// for every page's debounced autosave AND for the unmount/dismiss
     /// flush. Idempotent — calling it on a page that's already up-to-date
     /// just rewrites the same bytes.
+    /// Drawings being encoded by `savePageAsync`. A newer save or edit of
+    /// the page replaces or removes the entry, and the older one is dropped.
+    private var savingInk: [UUID: (token: UUID, drawing: PKDrawing)] = [:]
+
+    /// Finish the saves that are under way now, on the main thread.
+    func finishSavingInk() {
+        for (pageId, entry) in savingInk {
+            guard let page = storage.fetchPage(id: pageId) else { continue }
+            savePage(page, drawing: entry.drawing)
+        }
+        savingInk.removeAll()
+    }
+
+    /// The page's ink was rewritten in storage; forget older saves.
+    func dropInkSaves(forPageIds pageIds: [UUID]) {
+        for id in pageIds { savingInk[id] = nil }
+    }
+
+    /// Show and save a page's ink after undo or redo.
+    func restoreInk(_ drawing: PKDrawing, forPage pageId: UUID) {
+        LassoSelectionState.shared.clear()
+        showInkHandler?(pageId, drawing)
+        if let page = storage.fetchPage(id: pageId) { savePageAsync(page, drawing: drawing) }
+        showPage(pageId)
+    }
+
+    private func showPage(_ pageId: UUID) {
+        if let index = pages.firstIndex(where: { $0.id == pageId }) { goToPage(index: index) }
+    }
+
+    /// What the page holds now, drawn or saved.
+    func currentInk(forPage pageId: UUID) -> PKDrawing {
+        if let canvas = canvasForPageHandler?(pageId) as? CeciliasNotesPKCanvasView { return canvas.knownInk }
+        if let cached = StrokeCache.shared.drawing(forPage: pageId) { return cached }
+        guard let page = storage.fetchPage(id: pageId),
+              let data = storage.strokeData(for: page),
+              let drawing = try? PKDrawing(data: data) else { return PKDrawing() }
+        return drawing
+    }
+
+    /// Set by the canvas host: replace the ink on a mounted page.
+    var showInkHandler: ((UUID, PKDrawing) -> Void)?
+    /// Set by the canvas host: hide the given strokes while the lasso
+    /// moves them, or show all ink again (`nil`).
+    var hideStrokesHandler: ((UUID, Set<Int>?) -> Void)?
+
     /// Async stroke save for scroll- and draw-time paths.
     /// `PKDrawing.dataRepresentation()` is 50–300 ms on main for an
     /// ink-heavy page — running it per debounced save while drawing
@@ -2495,11 +2536,15 @@ final class EditorViewModel: ObservableObject {
         // dictionary insert) so a remount during the async encode
         // window still sees the newest strokes.
         StrokeCache.shared.cache(drawing, forPage: pageId)
+        let token = UUID()
+        savingInk[pageId] = (token, drawing)
         Task { @MainActor [weak self] in
             let data = await Task.detached(priority: .userInitiated) {
                 drawing.dataRepresentation()
             }.value
-            guard let self, let livePage = self.storage.fetchPage(id: pageId) else { return }
+            guard let self, self.savingInk[pageId]?.token == token else { return }
+            self.savingInk[pageId] = nil
+            guard let livePage = self.storage.fetchPage(id: pageId) else { return }
             do {
                 try self.storage.updatePageStrokes(livePage, strokeData: data)
                 self.saveStatus = .saved
@@ -2522,6 +2567,7 @@ final class EditorViewModel: ObservableObject {
     /// where durability must precede deallocation. Everything else
     /// uses `savePageAsync`.
     func savePage(_ page: Page, drawing: PKDrawing) {
+        savingInk[page.id] = nil
         do {
             try storage.updatePageStrokes(page, drawing: drawing)
             saveStatus = .saved
@@ -2594,11 +2640,8 @@ final class EditorViewModel: ObservableObject {
         // Focus Mode is editor-scoped — exit on the way back to Library so
         // the next notebook opens with normal chrome.
         isFocusMode = false
-        // Drop the per-page undo stacks with the editor — they hold
-        // strong refs to canvases/anchors from this session and must
-        // not outlive the notebook cover (a reopened notebook starts
-        // with fresh, empty undo history).
-        pageUndoManagers.removeAll()
+        // A reopened notebook starts with an empty undo list.
+        history.removeAllActions()
         // Clear the launch-time resume pointer. Background while
         // inside the editor (the user-facing "resume me here"
         // case) leaves the key in place; pressing Back is the

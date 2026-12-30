@@ -577,6 +577,21 @@ final class CeciliasNotesAppDelegate: NSObject, UIApplicationDelegate {
         }
         Self.runV5WipeIfNeeded(defaults: defaults)
         Self.runV6WipeIfNeeded(defaults: defaults)
+        // SwiftUI apps are scene-based, and iOS does not call
+        // `applicationDidEnterBackground(_:)` for those. The notification
+        // is always posted.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(didEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+        // The launch worked, so the next one may use iCloud. This also
+        // covers launches in the background for iCloud pushes, which never
+        // "enter" the background.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(8))
+            defaults.set(0, forKey: ModelContainer.dirtyLaunchStreakKey)
+        }
+        PersonalIdentity.startCloudSync()
         return true
     }
 
@@ -684,7 +699,7 @@ final class CeciliasNotesAppDelegate: NSObject, UIApplicationDelegate {
         #endif
     }
 
-    func applicationDidEnterBackground(_ application: UIApplication) {
+    @objc private func didEnterBackground() {
         // Don't mark a hung session as cleanly shut down — otherwise
         // force-quit after an ANR still auto-resumes the bad notebook.
         if !SessionHealth.hadHangThisSession {
@@ -705,7 +720,7 @@ final class CeciliasNotesAppDelegate: NSObject, UIApplicationDelegate {
         // consistent without per-mutation plumbing.
         CeciliasNotesExporter.shared.scheduleExportAll()
         #if DEBUG
-        dlog("[Launch] applicationDidEnterBackground → marked shutdown clean + queued mirror refresh")
+        dlog("[Launch] didEnterBackground → marked shutdown clean + queued mirror refresh")
         #endif
     }
 

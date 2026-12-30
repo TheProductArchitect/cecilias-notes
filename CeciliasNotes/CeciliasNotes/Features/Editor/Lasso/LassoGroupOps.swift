@@ -34,7 +34,6 @@ enum LassoGroupOps {
         selection: LassoSelectionState,
         delta: CGSize,
         pageSize: CGSize,
-        canvas: PKCanvasView? = nil,
         context: ModelContext? = nil
     ) {
         let context = context ?? StorageService.shared.context
@@ -131,7 +130,6 @@ enum LassoGroupOps {
         LassoTransformUndo.register(
             before: beforeSnapshots,
             after: LassoTransformUndo.capture(elementIds: affectedIds, context: context),
-            canvas: canvas,
             actionName: "Move Selection"
         )
 
@@ -208,7 +206,6 @@ enum LassoGroupOps {
         scaleY sy: CGFloat,
         pageSize: CGSize,
         anchor: CGPoint? = nil,
-        canvas: PKCanvasView? = nil,
         context: ModelContext? = nil
     ) {
         let context = context ?? StorageService.shared.context
@@ -259,7 +256,6 @@ enum LassoGroupOps {
         LassoTransformUndo.register(
             before: beforeSnapshots,
             after: LassoTransformUndo.capture(elementIds: affectedIds, context: context),
-            canvas: canvas,
             actionName: "Resize Selection"
         )
 
@@ -297,7 +293,6 @@ enum LassoGroupOps {
         selection: LassoSelectionState,
         angle: CGFloat,
         pageSize: CGSize,
-        canvas: PKCanvasView? = nil,
         context: ModelContext? = nil
     ) {
         let context = context ?? StorageService.shared.context
@@ -341,7 +336,6 @@ enum LassoGroupOps {
         LassoTransformUndo.register(
             before: beforeSnapshots,
             after: LassoTransformUndo.capture(elementIds: affectedIds, context: context),
-            canvas: canvas,
             actionName: "Rotate Selection"
         )
         // Recompute the chrome bbox from the rotated elements. The
@@ -389,20 +383,15 @@ enum LassoGroupOps {
     /// selected indices from every partially-selected stroke
     /// element's PKDrawing. Clears the selection on success.
     ///
-    /// `canvas` is the PKCanvasView whose `undoManager` records the
-    /// per-element undo entries. Without it, deletes succeed but
-    /// ⌘Z (or the toolbar undo button) can't bring shapes /
-    /// sticky-notes back — which is the "undo doesn't work for
-    /// shapes" bug. Strokes deleted by lasso are NOT registered
-    /// here; PencilKit owns their undo via `applyTransformToStroke`'s
-    /// drawing rewrite, and double-registering would diverge from
-    /// what PencilKit thinks it knows.
+    /// One undo step brings everything back.
     static func delete(
         selection: LassoSelectionState,
-        canvas: PKCanvasView? = nil,
         context: ModelContext? = nil
     ) {
         let context = context ?? StorageService.shared.context
+        let affectedIds = Array(selection.selectedElementIds)
+            + Array(selection.partialStrokeSelections.keys)
+        let before = LassoTransformUndo.capture(elementIds: affectedIds, context: context)
         var deletedKinds: Set<ElementKind> = []
         var rewrittenStrokePageIds: Set<UUID> = []
         for elementId in selection.selectedElementIds {
@@ -414,20 +403,6 @@ enum LassoGroupOps {
                 // later mount) doesn't resurrect the deleted strokes.
                 StrokeCache.shared.invalidate(pageId: element.pageId)
                 rewrittenStrokePageIds.insert(element.pageId)
-            } else {
-                // Register undo BEFORE the delete so the undo
-                // manager's anchor (the canvas view) is still alive
-                // and the element is still findable on the next ⌘Z.
-                // Every non-stroke kind is a plain deletedAt toggle;
-                // strokes stay out — PencilKit owns their undo and
-                // the soft-delete of the page singleton wipes the
-                // whole drawing, which a deletedAt flip restores.
-                PageElementUndo.registerDelete(
-                    elementId: element.id,
-                    kind: element.kind,
-                    canvas: canvas,
-                    actionName: "Delete \(undoNoun(for: element.kind))"
-                )
             }
             element.deletedAt = Date()
             element.updatedAt = Date()
@@ -460,6 +435,11 @@ enum LassoGroupOps {
             postChangeNotification(for: kind)
         }
         postStrokeRewrite(pageIds: rewrittenStrokePageIds)
+        LassoTransformUndo.register(
+            before: before,
+            after: LassoTransformUndo.capture(elementIds: affectedIds, context: context),
+            actionName: before.count == 1 ? "Delete \(undoNoun(for: before[0].kind))" : "Delete Selection"
+        )
         selection.clear()
     }
 

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Root coordinator for the app. Three sequential phases:
@@ -120,6 +121,16 @@ struct RootView: View {
                         phase = .library
                     }
                 }
+                // On a new install the name can arrive from iCloud a few
+                // seconds late: then skip the question.
+                .onReceive(
+                    NotificationCenter.default
+                        .publisher(for: NSUbiquitousKeyValueStore.didChangeExternallyNotification)
+                        .receive(on: DispatchQueue.main)
+                ) { _ in
+                    guard PersonalIdentity.adoptCloudName() else { return }
+                    withAnimation(.easeInOut(duration: 0.3)) { phase = .library }
+                }
                 .transition(.opacity)
 
             case .library:
@@ -150,7 +161,8 @@ struct RootView: View {
     }
 
     private func advancePastSplash() {
-        let next: LaunchPhase = hasCompletedOnboarding ? .library : .onboarding
+        let isSetUp = hasCompletedOnboarding || PersonalIdentity.adoptCloudName()
+        let next: LaunchPhase = isSetUp ? .library : .onboarding
         withAnimation(.easeInOut(duration: 0.3)) {
             phase = next
         }

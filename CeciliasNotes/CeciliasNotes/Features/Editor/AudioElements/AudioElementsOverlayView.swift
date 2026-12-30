@@ -154,7 +154,6 @@ struct AudioElementsOverlayView: View, Equatable {
         PageElementUndo.registerDelete(
             elementId: element.id,
             kind: .audio,
-            canvas: inputs.canvasView,
             actionName: "Delete Audio"
         )
         element.deletedAt = Date()

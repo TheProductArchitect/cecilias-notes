@@ -35,7 +35,8 @@ struct FloatingRecordingControls: View {
                     }
                     stopButton
                 }
-                .padding(.trailing, 20)
+                // Beside the tool palette, which the iPhone doesn't have.
+                .padding(.trailing, DeviceCapabilities.isPhoneIdiom ? 20 : 84)
             }
             .transition(.move(edge: .trailing).combined(with: .opacity))
             .animation(.easeInOut(duration: 0.2), value: session.state.isRecording)

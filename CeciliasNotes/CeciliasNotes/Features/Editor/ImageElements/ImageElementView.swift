@@ -409,18 +409,13 @@ struct ImageElementView: View {
     // MARK: - Gestures
 
     private var imageDragGesture: some Gesture {
-        // `.global` coordinate space is load-bearing. The gesture is
-        // attached to the image view, and `dragOffset` (set here)
-        // drives that view's `.position`. With the default `.local`
-        // space, every `onChanged` tick moves the view, which shifts
-        // the gesture's own coordinate frame under the finger, so the
-        // next `translation` is measured against a moved origin — a
-        // feedback loop that oscillates the element ~34pt per frame
-        // (the "laggy / not smooth" move). Global locations don't
-        // move with the view, so `translation` stays stable.
-        DragGesture(minimumDistance: 2, coordinateSpace: .global)
+        DragGesture(minimumDistance: 2, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
             .onChanged { value in
                 if dragOffset == .zero {
+                    NotificationCenter.default.post(
+                        name: .pageElementDragBegan, object: nil,
+                        userInfo: ["pageId": element.pageId]
+                    )
                 }
                 dragOffset = value.translation
             }
@@ -494,7 +489,7 @@ struct ImageElementView: View {
         // `.global` for the same reason as `imageDragGesture` — the
         // corner handle's `.position` is driven by `resizeDelta`, so
         // a local-space drag feeds back on itself as the handle moves.
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
             .onChanged { value in
                 if resizeDelta == nil {
                 }
