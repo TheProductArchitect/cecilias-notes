@@ -386,6 +386,8 @@ func crawl() -> String {
 // MARK: Pointer gestures (takes the mouse for about a minute)
 
 func gestures() {
+    // The walk may have ended by closing the last window.
+    if ((attr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []).isEmpty { relaunch() }
     guard alive(), let wins = attr(appEl, kAXWindowsAttribute) as? [AXUIElement], let win = wins.first else {
         log(["event": "gesturesSkipped", "why": "no window"]); return
     }

@@ -183,6 +183,9 @@ final class CrawlUITests: XCTestCase {
     private var opener: [String: String] = [:]
     private var attempts: [String: Int] = [:]
     private var lastAdded = Set<String>()
+    /// Reopen taps that revealed nothing unpressed, per opener: after a
+    /// few, stop trying it so the walk can dismiss or relaunch instead.
+    private var futile: [String: Int] = [:]
 
     private func crawl(_ name: String, minutes: Double = Double(ProcessInfo.processInfo.environment["CRAWL_MINUTES"] ?? "") ?? 50, _ setup: @escaping () -> Void) {
         continueAfterFailure = true
@@ -280,12 +283,14 @@ final class CrawlUITests: XCTestCase {
             while let s = step, hops < 6 {
                 let press = s.hasPrefix("press:")
                 let key = press ? String(s.dropFirst(6)) : s
-                if let node = present[key] {
+                if let node = present[key], futile[s, default: 0] < 3 {
                     attempts[target, default: 0] += 1
                     if press { pressPoint(node.frame.center) } else { tapPoint(node.frame.center) }
                     settle(0.7)
                     handleSystemAlert()
                     lastAdded = keys().subtracting(Set(present.keys))
+                    if lastAdded.allSatisfy({ visited.contains($0) }) { futile[s, default: 0] += 1 }
+                    else { futile[s] = 0 }
                     return true
                 }
                 step = opener[key]
@@ -393,6 +398,7 @@ final class CrawlUITests: XCTestCase {
         settle(1.0)
         homeSig = keys()
         lastAdded = []
+        futile = [:]
     }
 
     // MARK: Snapshot helpers
