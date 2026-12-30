@@ -843,6 +843,7 @@ struct EditorView: View {
                 }
             }
         }
+        .modifier(RecordingMessageAlert())
         // ⌘W / ⌘⇧E / ⌘P / ⌘N / ⌘F come from the WindowGroup .commands modifier
         // (see CeciliasNotesCommands) and arrive as notifications.
         .onReceive(NotificationCenter.default.publisher(for: .ceciliasNotesCommandCloseNotebook)) { _ in
@@ -1232,5 +1233,29 @@ private final class TwoFingerPassthroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard let touches = event?.allTouches, touches.count >= 2 else { return nil }
         return super.hitTest(point, with: event)
+    }
+}
+
+// MARK: - RecordingMessageAlert
+
+/// Shows why a recording did not start or stopped early. Its own
+/// modifier so the editor does not observe the recording session.
+private struct RecordingMessageAlert: ViewModifier {
+    @ObservedObject private var session = RecordingSession.shared
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Recording",
+            isPresented: Binding(
+                get: { session.interruptionMessage != nil },
+                set: { if !$0 { session.interruptionMessage = nil } }),
+            presenting: session.interruptionMessage
+        ) { message in
+            if message.contains("in Settings"),
+               let url = URL(string: UIApplication.openSettingsURLString) {
+                Button("Open Settings") { UIApplication.shared.open(url) }
+            }
+            Button("OK", role: .cancel) {}
+        } message: { Text($0) }
     }
 }

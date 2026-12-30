@@ -143,6 +143,12 @@ final class MacRecordingSession: ObservableObject {
             #endif
             return nil
         }
+        recorder.$transcriptUnavailable
+            .filter { $0 }
+            .sink { [weak self] _ in
+                self?.lastErrorMessage = LectureRecorder.transcriptUnavailableMessage
+            }
+            .store(in: &cancellables)
 
         let textElementId = MacDictationFlowCommit.createInitialTextElement(
             pageId: anchor.page.id,
@@ -238,17 +244,11 @@ final class MacRecordingSession: ObservableObject {
         }
 
         guard saveAudio else {
-            AudioElementCommit.discardRecordingPlaceholder(elementId: ctx.audioElementId)
-            let pageId = ctx.pageId
-            Task(priority: .utility) {
-                let transcript = await SpeechTranscriber.shared.transcribeFile(url: url)
-                try? FileManager.default.removeItem(at: url)
-                guard let text = transcript?.text, !text.isEmpty else { return }
-                await MainActor.run {
-                    guard let page = StorageService.shared.fetchPage(id: pageId) else { return }
-                    _ = try? StorageService.shared.createTextBlock(on: page, content: text)
-                }
-            }
+            AudioElementCommit.replaceWithTranscript(
+                elementId: ctx.audioElementId,
+                contentId: ctx.audioContentId,
+                pageId: ctx.pageId,
+                durationSeconds: result.duration)
             return
         }
 
@@ -296,7 +296,8 @@ final class MacRecordingSession: ObservableObject {
             .object(forKey: "ceciliasnotes.audio.saveClips") as? Bool ?? true
 
         var targetPageId = anchorPageId
-        if saveAudio {
+        // Without a transcript the audio is all there is: keep it.
+        if saveAudio || fullTranscript.isEmpty {
             let adopted = await MediaStorage.adoptAudio(at: result.audioURL, id: result.recordId)
             guard adopted != nil else {
                 lastErrorMessage = "Recording couldn't be saved. Please check storage and try again."

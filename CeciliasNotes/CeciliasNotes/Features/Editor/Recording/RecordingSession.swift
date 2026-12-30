@@ -47,6 +47,7 @@ final class RecordingSession: ObservableObject {
     /// etc.). Editor surfaces this through the existing media-error
     /// channel; cleared on next recording start.
     @Published var interruptionMessage: String?
+    static let microphoneOffMessage = "Microphone access is off. Turn it on in Settings to record."
 
     // MARK: - State
 
@@ -197,7 +198,7 @@ final class RecordingSession: ObservableObject {
             do {
                 try await recorder.requestPermission()
             } catch {
-                interruptionMessage = "Microphone access denied."
+                interruptionMessage = Self.microphoneOffMessage
                 return
             }
             do {
@@ -275,6 +276,16 @@ final class RecordingSession: ObservableObject {
         }
         interruptionMessage = nil
 
+        // Ask before adding the page, so a refusal leaves nothing behind.
+        // Detached for the reason given in LectureRecorder.
+        let micGranted = await Task.detached(priority: .userInitiated) {
+            await AVAudioApplication.requestRecordPermission()
+        }.value
+        guard micGranted else {
+            interruptionMessage = Self.microphoneOffMessage
+            return
+        }
+
         guard let newPage = createNewPage() else {
             #if DEBUG
             dlog("[Dictation] ABORT — createNewPage returned nil")
@@ -324,6 +335,13 @@ final class RecordingSession: ObservableObject {
             interruptionMessage = "Couldn't start dictation."
             return
         }
+
+        recorder.$transcriptUnavailable
+            .filter { $0 }
+            .sink { [weak self] _ in
+                self?.interruptionMessage = LectureRecorder.transcriptUnavailableMessage
+            }
+            .store(in: &cancellables)
 
         // Create the initial transcript text element at the top of
         // the new page. The element starts empty; the recorder's
@@ -567,22 +585,11 @@ final class RecordingSession: ObservableObject {
         }
 
         guard saveAudio else {
-            // Transcript-only: no audio element survives, so the
-            // text lands as a standalone text block on the page the
-            // recording was made on. File is deleted once the
-            // recogniser has read it.
-            AudioElementCommit.discardRecordingPlaceholder(elementId: ctx.audioElementId)
-            if let url = pendingRecordingURL {
-                let pageId = ctx.pageId
-                Task(priority: .utility) {
-                    let transcript = await SpeechTranscriber.shared.transcribeFile(url: url)
-                    try? FileManager.default.removeItem(at: url)
-                    guard let text = transcript?.text, !text.isEmpty,
-                          let page = StorageService.shared.fetchPage(id: pageId)
-                    else { return }
-                    _ = try? StorageService.shared.createTextBlock(on: page, content: text)
-                }
-            }
+            AudioElementCommit.replaceWithTranscript(
+                elementId: ctx.audioElementId,
+                contentId: ctx.audioContentId,
+                pageId: ctx.pageId,
+                durationSeconds: result.duration)
             resetSession()
             return
         }

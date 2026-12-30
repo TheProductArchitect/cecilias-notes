@@ -172,10 +172,8 @@ struct CustomisePanel: View {
                 }
             }
         }
-        // Belt-and-braces keyboard dismiss. The title field uses a
-        // `.toolbar { ToolbarItemGroup(placement: .keyboard) }` Done
-        // button, and if the panel is dismissed by any path that
-        // doesn't go through the explicit "done" overlay button
+        // Belt-and-braces keyboard dismiss. If the panel is dismissed by
+        // any path that doesn't go through the explicit "done" button
         // (back gesture, parent hiding the panel programmatically,
         // tag-field commit causing a layout shuffle), the
         // `_UIRemoteKeyboardPlaceholderView` can be re-parented while
@@ -214,24 +212,10 @@ struct CustomisePanel: View {
                 .overlay(alignment: .bottom) {
                     Rectangle().fill(theme.hairline).frame(height: 0.5)
                 }
-                // Keyboard toolbar "Done" — single dismiss path
-                // that works under floating + docked keyboards.
-                // This is now the only inline TextField in the
-                // notebook-naming flow; the legacy in-card
-                // rename was retired in favour of routing every
-                // rename through the customise panel.
-                .toolbar {
-                    ToolbarItemGroup(placement: .keyboard) {
-                        Spacer()
-                        Button("Done") {
-                            UIApplication.shared.sendAction(
-                                #selector(UIResponder.resignFirstResponder),
-                                to: nil, from: nil, for: nil
-                            )
-                        }
-                        .foregroundStyle(theme.accent)
-                    }
-                }
+                // No `.toolbar(placement: .keyboard)` here: on iOS 27 its
+                // button goes into an endless layout cycle and freezes the
+                // app. The return key ("done") and the panel's own done
+                // button both dismiss the keyboard.
 
             suggestedTitlePill
         }

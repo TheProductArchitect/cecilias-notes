@@ -226,6 +226,36 @@ enum AudioElementCommit {
         NotificationCenter.default.post(name: .audioElementsChanged, object: nil)
     }
 
+    /// "Save audio clips" is off: swap the recording for its transcript.
+    /// The audio goes only once the text is safely on the page; if
+    /// nothing could be transcribed the recording stays.
+    static func replaceWithTranscript(
+        elementId: UUID, contentId: UUID, pageId: UUID, durationSeconds: Double,
+        transcribe: @escaping @Sendable (URL) async -> String? = {
+            await SpeechTranscriber.shared.transcribeFile(url: $0)?.text
+        }
+    ) {
+        Task { @MainActor in
+            await replaceWithTranscriptNow(
+                elementId: elementId, contentId: contentId, pageId: pageId,
+                durationSeconds: durationSeconds, transcribe: transcribe)
+        }
+    }
+
+    static func replaceWithTranscriptNow(
+        elementId: UUID, contentId: UUID, pageId: UUID, durationSeconds: Double,
+        transcribe: @Sendable (URL) async -> String?
+    ) async {
+        finalizeVoiceNote(elementId: elementId, contentId: contentId, durationSeconds: durationSeconds)
+        let url = MediaStorage.url(for: .audio, id: contentId)
+        guard let text = await transcribe(url), !text.isEmpty,
+              let page = StorageService.shared.fetchPage(id: pageId),
+              (try? StorageService.shared.createTextBlock(on: page, content: text)) != nil
+        else { return }
+        discardRecordingPlaceholder(elementId: elementId)
+        try? FileManager.default.removeItem(at: url)
+    }
+
     /// Make publicly accessible so DictationFlowCommit can mirror
     /// the height heuristic for the audio strip placement.
     static func defaultStripHeight(forPagePoints pageHeightPoints: Double) -> Double {

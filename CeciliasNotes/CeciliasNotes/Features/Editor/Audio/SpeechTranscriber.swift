@@ -2,6 +2,24 @@ import Accelerate
 import AVFoundation
 import Foundation
 import Speech
+import os
+
+/// Resumes a continuation once. Speech can call its handler again after
+/// the final result (typically with an error when the task is torn
+/// down), and a second resume is a fatal error.
+nonisolated final class SpeechResultOnce<T: Sendable>: Sendable {
+    private let continuation: OSAllocatedUnfairLock<CheckedContinuation<T, Never>?>
+    init(_ continuation: CheckedContinuation<T, Never>) {
+        self.continuation = OSAllocatedUnfairLock(initialState: continuation)
+    }
+    func resume(returning value: T) {
+        let pending = continuation.withLock { stored in
+            defer { stored = nil }
+            return stored
+        }
+        pending?.resume(returning: value)
+    }
+}
 
 // MARK: - SpeechTranscriber
 
@@ -126,10 +144,14 @@ actor SpeechTranscriber {
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults  = false
         request.requiresOnDeviceRecognition = true
+        request.addsPunctuation             = true
         request.taskHint                    = Self.currentTaskHint()
 
-        return await withCheckedContinuation { cont in
-            recognizer.recognitionTask(with: request) { result, error in
+        return await withCheckedContinuation { continuation in
+            let cont = SpeechResultOnce(continuation)
+            // `@Sendable`: Speech calls back on its own queue, so the
+            // closure must not inherit this actor's isolation.
+            recognizer.recognitionTask(with: request) { @Sendable result, error in
                 guard let result, result.isFinal else {
                     if error != nil { cont.resume(returning: nil) }
                     return
@@ -164,11 +186,13 @@ actor SpeechTranscriber {
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults  = false
         request.requiresOnDeviceRecognition = true      // CRITICAL: no network
+        request.addsPunctuation             = true
         request.taskHint                    = Self.currentTaskHint()
 
         typealias RecogResult = (text: String, timingMap: TimingMap?)
-        let recognitionResult: RecogResult? = await withCheckedContinuation { cont in
-            recognizer.recognitionTask(with: request) { result, error in
+        let recognitionResult: RecogResult? = await withCheckedContinuation { continuation in
+            let cont = SpeechResultOnce(continuation)
+            recognizer.recognitionTask(with: request) { @Sendable result, error in
                 if error != nil {
                     cont.resume(returning: nil)
                     return

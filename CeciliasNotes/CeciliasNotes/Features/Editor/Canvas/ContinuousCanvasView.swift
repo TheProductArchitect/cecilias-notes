@@ -467,11 +467,12 @@ struct ContinuousCanvasView: UIViewRepresentable {
         // Clear conditionally so a second tap landing while we're still
         // dispatched doesn't clobber the newer request.
         if let target = viewModel.pendingScrollPageIndex {
-            coord.scrollToPage(target, animated: true)
+            // Next runloop: scrolling publishes the current page, which must
+            // not happen while SwiftUI is updating views.
             DispatchQueue.main.async {
-                if viewModel.pendingScrollPageIndex == target {
-                    viewModel.pendingScrollPageIndex = nil
-                }
+                guard viewModel.pendingScrollPageIndex == target else { return }
+                viewModel.pendingScrollPageIndex = nil
+                coord.scrollToPage(target, animated: true)
             }
         }
 

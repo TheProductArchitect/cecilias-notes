@@ -60,6 +60,14 @@ final class LectureRecorder: ObservableObject {
     @Published         var title:                String  = ""
     @Published private(set) var elapsedSeconds:  Double  = 0
     @Published private(set) var audioLevel:      Float   = 0
+    /// Audio is being recorded but nothing is transcribing it.
+    @Published private(set) var transcriptUnavailable = false
+
+    static var transcriptUnavailableMessage: String {
+        SFSpeechRecognizer.authorizationStatus() == .authorized
+            ? "Recording without a live transcript: speech recognition isn't working for this language on this device right now. The audio is still being recorded."
+            : "Recording without a transcript. Allow Speech Recognition in Settings to get one; speech is only ever processed on this device."
+    }
 
     // MARK: Identity
 
@@ -103,6 +111,12 @@ final class LectureRecorder: ObservableObject {
     /// both — the source of the "transcript appears then
     /// disappears after one line" symptom.
     private var isRotatingRecognition: Bool = false
+    /// Recognition tasks in a row that failed at once without hearing
+    /// anything. A broken speech model fails like this forever; without
+    /// a limit the app restarted it several times a second, silently.
+    private var quickFailures = 0
+    private var taskStartedAt: Date = .distantPast
+    private static let maxQuickFailures = 5
     /// Transcripts accumulate across recognition sessions. The live
     /// transcript surfaced to the UI is `committedTranscript +
     /// (current task's running best transcription)`. When a task
@@ -577,30 +591,28 @@ final class LectureRecorder: ObservableObject {
         dlog("[Dictation] startSpeechRecognition — speech auth status=\(authStatus.rawValue) (\(authStatusString(authStatus)))")
         #endif
 
-        // Pick a recogniser that supports on-device recognition.
-        // Order: user-selected locale → system → en-US fallback.
-        // If every candidate fails the on-device check, fall back
-        // to the server recogniser (current locale) — better a
-        // network-dependent transcript than no transcript at all.
-        let (recogniser, wasOnDevice) = Self.makeRecogniser()
-        self.recogniser = recogniser
-        guard let recogniser else {
+        // On-device only: the app promises that audio never leaves the
+        // device, so without an on-device model the recording carries on
+        // without a live transcript, and the user is told.
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+              let recogniser = Self.makeOnDeviceRecogniser()
+        else {
+            self.recogniser = nil
+            transcriptUnavailable = true
             #if DEBUG
-            dlog("[Dictation] startSpeechRecognition ABORT — no recogniser available (on-device + server fallback both failed)")
+            dlog("[Dictation] startSpeechRecognition — no permission or no on-device recogniser; recording without transcript")
             #endif
             return
         }
+        self.recogniser = recogniser
+        transcriptUnavailable = false
         #if DEBUG
-        dlog("[Dictation] selected recogniser locale=\(recogniser.locale.identifier) supportsOnDevice=\(recogniser.supportsOnDeviceRecognition) wasOnDevice=\(wasOnDevice) isAvailable=\(recogniser.isAvailable)")
+        dlog("[Dictation] selected recogniser locale=\(recogniser.locale.identifier) supportsOnDevice=\(recogniser.supportsOnDeviceRecognition) isAvailable=\(recogniser.isAvailable)")
         #endif
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults  = true
-        // Only require on-device when we actually found an
-        // on-device-capable recogniser. Server fallback allows
-        // dictation to work on devices/models that lack on-device
-        // assets.
-        request.requiresOnDeviceRecognition = wasOnDevice
+        request.requiresOnDeviceRecognition = true
         request.taskHint                    = .dictation
         // Insert sentence punctuation (periods, commas, question marks)
         // into the transcription instead of one run-on string. iOS 16+.
@@ -614,6 +626,7 @@ final class LectureRecorder: ObservableObject {
         // new task is never a "reset" relative to the previous task's
         // last partial (rotation already folded that into committed).
         lastSessionPartial = ""
+        taskStartedAt = Date()
         // `@Sendable` for the same reason as the refinement pass
         // below: `@preconcurrency import Speech` would otherwise let
         // this closure inherit @MainActor isolation while Speech may
@@ -652,6 +665,13 @@ final class LectureRecorder: ObservableObject {
                     #if DEBUG
                     dlog("[Dictation] partial result, len=\(partial.count), isFinal=\(isFinal), preview=\(String(partial.prefix(40)))")
                     #endif
+                }
+                if hadError, self.lastSessionPartial.isEmpty,
+                   Date().timeIntervalSince(self.taskStartedAt) < 1 {
+                    // One failure can call back more than once.
+                    if !self.isRotatingRecognition { self.quickFailures += 1 }
+                } else {
+                    self.quickFailures = 0
                 }
                 if isFinal || hadError {
                     await self.rotateRecognitionTaskIfStillRecording(
@@ -879,6 +899,10 @@ final class LectureRecorder: ObservableObject {
 #if os(iOS)
         guard UIApplication.shared.applicationState != .background else { return }
 #endif
+        guard quickFailures < Self.maxQuickFailures else {
+            transcriptUnavailable = true
+            return
+        }
         await startSpeechRecognition()
     }
 
@@ -896,20 +920,9 @@ final class LectureRecorder: ObservableObject {
         currentTask = nil
     }
 
+    /// The first recogniser that works on this device: the language
+    /// chosen in Settings, then the system language, then US English.
     private static func makeOnDeviceRecogniser() -> SFSpeechRecognizer? {
-        makeRecogniser().0.flatMap { $0.supportsOnDeviceRecognition ? $0 : nil }
-    }
-
-    /// Returns the best available `SFSpeechRecognizer` and a flag
-    /// indicating whether on-device recognition was found. The
-    /// caller uses the flag to set `requiresOnDeviceRecognition`
-    /// only when on-device is genuinely supported — without this,
-    /// `requiresOnDeviceRecognition = true` on a device whose
-    /// on-device model isn't loaded yet fails the task immediately
-    /// with `kAFAssistantErrorDomain Code=1101`. Server-side
-    /// recognition is the documented fallback when on-device
-    /// can't service the request.
-    private static func makeRecogniser() -> (SFSpeechRecognizer?, onDevice: Bool) {
         let chosen = UserDefaults.standard.string(forKey: "ceciliasnotes.transcription.locale") ?? ""
         let candidateLocales: [Locale] = {
             var locales: [Locale] = []
@@ -921,36 +934,12 @@ final class LectureRecorder: ObservableObject {
             return locales
         }()
 
-        // First pass — look for on-device support across the
-        // candidate locales.
         for locale in candidateLocales {
-            guard let r = SFSpeechRecognizer(locale: locale) else {
-                #if DEBUG
-                dlog("[Dictation] makeRecogniser — no recogniser for locale=\(locale.identifier)")
-                #endif
-                continue
-            }
-            if r.supportsOnDeviceRecognition {
-                #if DEBUG
-                dlog("[Dictation] makeRecogniser — on-device match locale=\(locale.identifier)")
-                #endif
-                return (r, true)
+            if let r = SFSpeechRecognizer(locale: locale), r.supportsOnDeviceRecognition {
+                return r
             }
         }
-        // Second pass — accept any available recogniser, even
-        // server-only. Better than refusing dictation entirely.
-        for locale in candidateLocales {
-            if let r = SFSpeechRecognizer(locale: locale), r.isAvailable {
-                #if DEBUG
-                dlog("[Dictation] makeRecogniser — server-fallback match locale=\(locale.identifier)")
-                #endif
-                return (r, false)
-            }
-        }
-        #if DEBUG
-        dlog("[Dictation] makeRecogniser — no recogniser available, on-device or otherwise")
-        #endif
-        return (nil, false)
+        return nil
     }
 
     // MARK: - Refinement pass
@@ -982,7 +971,8 @@ final class LectureRecorder: ObservableObject {
         // (dispatch_assert_queue_fail → SIGTRAP) that shipped in the
         // audio tap closures of build 2.1(1). @Sendable forces the
         // closure nonisolated so there is nothing to assert.
-        let final: String? = await withCheckedContinuation { cont in
+        let final: String? = await withCheckedContinuation { continuation in
+            let cont = SpeechResultOnce(continuation)
             recogniser.recognitionTask(with: request) { @Sendable result, error in
                 guard let result, result.isFinal else {
                     if error != nil { cont.resume(returning: nil) }

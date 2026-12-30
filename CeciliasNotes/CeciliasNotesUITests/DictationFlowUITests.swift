@@ -93,13 +93,15 @@ final class DictationFlowUITests: XCTestCase {
         // In simulator the recorder fails within 8s; the main thread should
         // never be blocked longer than ~9s total from this point.
         //
-        // We poll `app.toolbars.firstMatch.exists` — it probes the
-        // accessibility tree without a hit-test, so it returns quickly
-        // even when the app is mid-async-work.
+        // We poll for the mic button — it probes the accessibility tree
+        // without a hit-test, so it returns quickly even when the app is
+        // mid-async-work. (Not `app.toolbars`: the editor has no system
+        // toolbar.) The label is "mic.fill" once recording has started.
         var alive = false
         let deadline = Date().addingTimeInterval(12)
         while Date() < deadline {
-            if app.toolbars.firstMatch.exists {
+            if app.buttons["mic"].firstMatch.exists || app.buttons["mic.fill"].firstMatch.exists
+                || app.buttons["Stop recording"].firstMatch.exists {
                 alive = true
                 break
             }

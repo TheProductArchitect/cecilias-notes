@@ -41,8 +41,13 @@ final class RecordingMenuUITests: XCTestCase {
     @MainActor
     func test_moreMenu_staysResponsiveWithKeyboardUp() throws { try runMenuCheck(recording: false) }
 
+    /// Tapping the running timer scrolls to the page being recorded on.
+    /// It used to freeze the app for good.
     @MainActor
-    private func runMenuCheck(recording: Bool) throws {
+    func test_timerPill_doesNotFreezeTheApp() throws { try runMenuCheck(recording: true, tapTimer: true) }
+
+    @MainActor
+    private func runMenuCheck(recording: Bool, tapTimer: Bool = false) throws {
         let app = makeApp()
 
         // The mic permission alert is a springboard alert — accept it
@@ -124,7 +129,18 @@ final class RecordingMenuUITests: XCTestCase {
         XCTAssertTrue(micButton.waitForExistence(timeout: 15),
                       "Editor mic button should appear after creating a notebook")
         if recording { startRecording(micButton, in: app) }
-        checkMenu(in: app)
+        guard tapTimer else { return checkMenu(in: app) }
+        let timer = app.buttons["Jump to active recording page"].firstMatch
+        XCTAssertTrue(timer.waitForExistence(timeout: 8))
+        // The first tap may scroll; the next ones find the page already
+        // in place, which is the case that froze.
+        for tap in 1...3 {
+            let start = Date()
+            timer.tap()
+            XCTAssertTrue(app.buttons["Stop recording"].firstMatch.waitForExistence(timeout: 8),
+                          "the app should still answer after tap \(tap) on the timer")
+            XCTAssertLessThan(Date().timeIntervalSince(start), 20, "tap \(tap)")
+        }
     }
 
     @MainActor

@@ -349,7 +349,11 @@ struct PDFPagePickerSheet: View {
                     .font(.ceciliasNotesBody)
                     .foregroundStyle(theme.foregroundMuted)
                 TextField("1", text: $jumpToInput)
-                    .keyboardType(.numberPad)
+                    // Not `.numberPad`: that has no return key, and the
+                    // keyboard-toolbar button it would need freezes the
+                    // app on iOS 27 (see CustomisePanel.nameSection).
+                    .keyboardType(.numbersAndPunctuation)
+                    .submitLabel(.go)
                     .multilineTextAlignment(.center)
                     .frame(width: 56)
                     .padding(.vertical, 4)
@@ -366,23 +370,9 @@ struct PDFPagePickerSheet: View {
                         if jumpError != nil { jumpError = nil }
                     }
                     .onChange(of: jumpFieldFocused) { _, focused in
-                        // Numberpad has no return key, so we treat
-                        // "user finished typing" (focus loss — they
-                        // tapped anywhere outside the field) as the
-                        // Go signal. This is the iOS-native pattern
-                        // for numeric input.
+                        // Tapping anywhere outside the field also
+                        // counts as Go.
                         if !focused { handleJump(silentOnEmpty: true) }
-                    }
-                    // Keyboard accessory "Done" so the user has an
-                    // explicit dismissal path that also commits the
-                    // jump — covers people who like an in-keyboard
-                    // confirmation over tapping into the grid.
-                    .toolbar {
-                        ToolbarItemGroup(placement: .keyboard) {
-                            Spacer()
-                            Button("Done") { handleJump() }
-                                .foregroundStyle(theme.accent)
-                        }
                     }
                 Text("of \(pageCount)")
                     .font(.ceciliasNotesBody)
@@ -415,11 +405,8 @@ struct PDFPagePickerSheet: View {
     }
 
     private func handleJump(silentOnEmpty: Bool = false) {
-        // Always dismiss the keyboard, even on invalid input. The
-        // numberPad has no return key, so leaving it up when the
-        // user taps Go with a bad value strands them with no
-        // visible way out — that's the "stuck" symptom. Resigning
-        // first responder unconditionally also closes the iOS 26
+        // Always dismiss the keyboard, even on invalid input.
+        // Resigning first responder unconditionally also closes the iOS 26
         // window where a still-active TextField first responder
         // could crash the scroll-view animation.
         UIApplication.shared.sendAction(
