@@ -108,7 +108,7 @@ Thank you for the review of July 9. Both issues are fixed:
 No account or sign-in is needed. Useful to know:
 
 - First launch asks for a name. It is only used to show the name on the home screen and to choose an app icon for its first letter. iOS then shows its own "You have changed the icon" message.
-- Voice note: create a subject, tap the microphone, choose Voice note, allow the microphone.
+- Voice note: create a subject, create a notebook, tap the microphone, choose Voice note, allow the microphone.
 - Background audio is used only so that a recording started by the user continues when the screen locks.
 - Transcription is on-device. If the device or language does not support it, the recording is kept without a transcript.
 - Quizzes, Ask and summaries need Apple Intelligence. Without it, the app says so.
