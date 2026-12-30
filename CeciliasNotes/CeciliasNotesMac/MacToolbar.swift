@@ -60,6 +60,33 @@ struct MacAppCommands: Commands {
                 NotificationCenter.default.post(name: .macToggleSidebar, object: nil)
             }
             .keyboardShortcut("s", modifiers: [.command, .option])
+            // In the system View menu: a CommandMenu("View") would add a
+            // second one next to it.
+            Divider()
+            Group {
+            Button("Zoom In") {
+                NotificationCenter.default.post(name: .macZoomIn, object: nil)
+            }
+            .keyboardShortcut("=", modifiers: .command)
+            Button("Zoom Out") {
+                NotificationCenter.default.post(name: .macZoomOut, object: nil)
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            Button("Actual Size") {
+                NotificationCenter.default.post(name: .macZoomReset, object: nil)
+            }
+            .keyboardShortcut("0")
+            }
+            .disabled(!menuState.editorIsOpen)
+            Button("Focus Mode") {
+                NotificationCenter.default.post(name: .macToggleFocusMode, object: nil)
+            }
+            .keyboardShortcut("f", modifiers: [.command, .control])
+            Button("Quick Capture") {
+                NotificationCenter.default.post(name: .macQuickCaptureToggle, object: nil)
+            }
+            .keyboardShortcut(" ", modifiers: [.command, .option])
+            Divider()
         }
         CommandGroup(after: .undoRedo) {
             // Insert Text and Generate Quiz also work from the library.
@@ -136,31 +163,6 @@ struct MacAppCommands: Commands {
             }
             .disabled(!menuState.editorIsOpen)
         }
-        CommandMenu("View") {
-            Group {
-            Button("Zoom In") {
-                NotificationCenter.default.post(name: .macZoomIn, object: nil)
-            }
-            .keyboardShortcut("=", modifiers: .command)
-            Button("Zoom Out") {
-                NotificationCenter.default.post(name: .macZoomOut, object: nil)
-            }
-            .keyboardShortcut("-", modifiers: .command)
-            Button("Actual Size") {
-                NotificationCenter.default.post(name: .macZoomReset, object: nil)
-            }
-            .keyboardShortcut("0")
-            }
-            .disabled(!menuState.editorIsOpen)
-            Button("Focus Mode") {
-                NotificationCenter.default.post(name: .macToggleFocusMode, object: nil)
-            }
-            .keyboardShortcut("f", modifiers: [.command, .control])
-            Button("Quick Capture") {
-                NotificationCenter.default.post(name: .macQuickCaptureToggle, object: nil)
-            }
-            .keyboardShortcut(" ", modifiers: [.command, .option])
-        }
         CommandMenu("Navigate") {
             Button("Command Palette…") {
                 NotificationCenter.default.post(name: .macOpenCommandPalette, object: nil)
@@ -183,12 +185,8 @@ struct MacAppCommands: Commands {
             }
             .disabled(!menuState.editorIsOpen)
         }
-        CommandGroup(replacing: .appSettings) {
-            Button("Settings…") {
-                NotificationCenter.default.post(name: .macOpenSettings, object: nil)
-            }
-            .keyboardShortcut(",", modifiers: .command)
-        }
+        // "Settings…" (⌘,) comes from the Settings scene; adding our own
+        // here showed it twice.
     }
 
     private func postInsertShape(_ kind: ShapeKind) {
