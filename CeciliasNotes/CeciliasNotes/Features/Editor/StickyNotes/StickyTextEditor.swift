@@ -47,7 +47,7 @@ struct StickyTextEditor: UIViewRepresentable {
         }
         applyStyle(to: tv)
 
-        tv.wantsFocus = isEditing && DeviceCapabilities.canMutate
+        tv.follow(isEditing: isEditing && DeviceCapabilities.canMutate)
     }
 
     private func applyStyle(to tv: UITextView) {

@@ -12,6 +12,17 @@ final class FocusingTextView: UITextView, UIScribbleInteractionDelegate {
         didSet { if wantsFocus != oldValue { updateFocus() } }
     }
 
+    private var lastEditing = false
+
+    /// Follow the editing state, only when it changes. Right after typing
+    /// ends a view update can still carry the old "editing" value; acting
+    /// on it opened the keyboard again.
+    func follow(isEditing: Bool) {
+        guard isEditing != lastEditing else { return }
+        lastEditing = isEditing
+        wantsFocus = isEditing
+    }
+
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
         // After an Apple Pencil tap iPadOS expects handwriting and leaves

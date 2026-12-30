@@ -648,5 +648,12 @@ final class LassoUITests: XCTestCase {
                 XCTAssertTrue(waitForText(word, present: true, timeout: 4, in: app), "\(tool), round \(round)")
             }
         }
+        // While typing, a tool reacts to the first tap.
+        selectTool(named: "Text", in: app)
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.24)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        selectTool(named: "Cursor", in: app)
+        XCTAssertTrue(app.buttons["Cursor, selected"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
     }
 }

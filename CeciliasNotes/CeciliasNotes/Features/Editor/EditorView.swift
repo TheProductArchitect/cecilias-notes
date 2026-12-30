@@ -211,6 +211,15 @@ struct EditorView: View {
                     )
                     .opacity(viewModel.isFocusMode ? 0.3 : 1.0)
                     .animation(.ceciliasNotesSpring(CeciliasNotesSpring.fade), value: viewModel.isFocusMode)
+                    // Above the tap-to-close layers: they swallowed the
+                    // first tap on a tool while text was being edited.
+                    .zIndex(51)
+                    .onChange(of: viewModel.selectedTool.identity) {
+                        UIApplication.shared.sendAction(
+                            #selector(UIResponder.resignFirstResponder),
+                            to: nil, from: nil, for: nil
+                        )
+                    }
                 }
 
                 // 3. Page strip (bottom) — fully hidden in Focus Mode

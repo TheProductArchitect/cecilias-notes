@@ -77,7 +77,7 @@ struct TextEditorRepresentable: UIViewRepresentable {
         controller.updateDefaultInk(textColor)
 
         // Drive first-responder from the editing flag.
-        tv.wantsFocus = isEditing && DeviceCapabilities.canMutate
+        tv.follow(isEditing: isEditing && DeviceCapabilities.canMutate)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView tv: FocusingTextView, context: Context) -> CGSize? {
