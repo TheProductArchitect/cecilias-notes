@@ -163,10 +163,9 @@ final class CrawlUITests: XCTestCase {
         case .rotate: target.rotate(0.6, withVelocity: 1.0)
         case .twoFingerTap:
             // XCUITest cannot place a two-finger tap on the full-screen
-            // iPhone window (it reports the page as occluded); a
-            // near-1x pinch puts two fingers down and up instead.
-            if isPhone { target.pinch(withScale: 1.02, velocity: 0.5) }
-            else { target.twoFingerTap() }
+            // page (it reports the page as occluded); a near-1x pinch
+            // puts two fingers down and up instead.
+            target.pinch(withScale: 1.02, velocity: 0.5)
         case .edgeDragLeft: pt(0.005, 0.5).press(forDuration: 0.05, thenDragTo: pt(0.4, 0.5))
         case .edgeDragTop: pt(0.5, 0.005).press(forDuration: 0.05, thenDragTo: pt(0.5, 0.4))
         }
@@ -185,7 +184,7 @@ final class CrawlUITests: XCTestCase {
     private var attempts: [String: Int] = [:]
     private var lastAdded = Set<String>()
 
-    private func crawl(_ name: String, minutes: Double = 50, _ setup: @escaping () -> Void) {
+    private func crawl(_ name: String, minutes: Double = Double(ProcessInfo.processInfo.environment["CRAWL_MINUTES"] ?? "") ?? 50, _ setup: @escaping () -> Void) {
         continueAfterFailure = true
         surface = name
         self.setup = setup
