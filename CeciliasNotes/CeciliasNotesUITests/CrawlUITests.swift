@@ -275,6 +275,9 @@ final class CrawlUITests: XCTestCase {
         self.setup = setup
         resetLog()
         deadline = Date().addingTimeInterval(minutes * 60)
+        if extraArguments.isEmpty {
+            extraArguments = ["-CNStallLog", "/tmp/cn-stalls/\(idiom)-walk-\(name).jsonl"]
+        }
         setup()
         screen = app.frame
         settle(1.0)

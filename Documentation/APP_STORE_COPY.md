@@ -142,13 +142,11 @@ For version 3.0 — Mac compatibility + universal platform:
 - **4+** — no age-restricted content. Audio recording is local;
   no chat / social / web content.
 
-## URLs needed (you'll need to host these)
-- **Support URL**: a github issues page or a static support page
-- **Marketing URL**: optional — a one-pager describing the app
-- **Privacy Policy URL**: REQUIRED. Even though the app collects
-  nothing beyond what's needed for iCloud sync, Apple requires a
-  privacy policy URL. Sample boilerplate at
-  https://app-privacy-policy-generator.firebaseapp.com
+## URLs
+- **Support URL**: https://venugopinath.me/cecilias-notes/support
+- **Privacy Policy URL**: https://venugopinath.me/cecilias-notes/privacy
+- **Marketing URL** (optional): leave empty until the product page
+  mentions iPhone and Mac.
 
 ## Screenshots (REQUIRED, but I can't generate these)
 You must provide screenshots from real devices or the simulator.

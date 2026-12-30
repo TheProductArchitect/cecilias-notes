@@ -26,6 +26,14 @@ known-and-accepted.
 - iPad Settings: privacy policy and keyboard shortcuts were dead links
   (`SettingsUITests`).
 - Mac: duplicate View menu and Settings item removed.
+- Long dictation no longer freezes the app: past the first page it added
+  a page on every speech update (`DictationPagerTests`,
+  `CrawlUITests/test_longDictation`). Added pages show at once.
+- iPhone page is centred; it sat partly off the right edge
+  (`PageCentringTests`).
+- Mac: live transcription redraws less and saves at most once a second.
+- Mac: menu commands reopen a closed library window, Window > Library
+  added, and Help opens the support page (it said "Help isn't available").
 - Widget runs on iOS 17.6 (was 26.4); Xcode sample widget code removed.
 
 ### Extra checks
@@ -35,9 +43,9 @@ known-and-accepted.
 
 ### Not covered
 
-Live iCloud sync, Apple Pencil, a real microphone, iOS 17.6 itself, and
-Mac windows/gestures in this round (the screen was locked). See
-OPEN_ISSUES #3 and #4 before submitting.
+Live iCloud sync, Apple Pencil lag, a real microphone, physical devices
+over Wi-Fi, iPad split view, VoiceOver and iOS 17.6 itself. The app
+ignores the system text size. See OPEN_ISSUES before submitting.
 
 ---
 
