@@ -110,7 +110,9 @@ struct ImageElementView: View {
                         if !isSelected { isSelected = true }
                     }
                 )
-                .gesture(isSelected ? imageDragGesture : nil)
+                // Simultaneous: with `.gesture` the drag waits for the tap to fail
+                // and the element only jumps into place on release.
+                .simultaneousGesture(isSelected ? imageDragGesture : nil)
                 .gesture(isSelected ? pinchResizeGesture : nil)
                 .position(x: displayed.midX, y: displayed.midY)
 

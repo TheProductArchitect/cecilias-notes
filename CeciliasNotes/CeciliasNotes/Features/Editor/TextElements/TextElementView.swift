@@ -204,7 +204,9 @@ struct TextElementView: View {
         .onTapGesture {
             if isSelected && !isEditing { isEditing = true }
         }
-        .gesture(isSelected && !isEditing ? moveGesture : nil)
+        // Simultaneous: with `.gesture` the drag waits for the tap to fail
+        // and the element only jumps into place on release.
+        .simultaneousGesture(isSelected && !isEditing ? moveGesture : nil)
         .position(x: origin.x + width / 2, y: origin.y + height / 2)
         .onAppear {
             seedIfNeeded()

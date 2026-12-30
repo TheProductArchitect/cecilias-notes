@@ -90,7 +90,9 @@ struct AudioElementView: View {
                         if !isSelected && !isRecordingActive { isSelected = true }
                     }
                 )
-                .gesture(allowsSelection && isSelected && !isRecordingActive ? bodyDragGesture : nil)
+                // Simultaneous: with `.gesture` the drag waits for the tap to fail
+                // and the element only jumps into place on release.
+                .simultaneousGesture(allowsSelection && isSelected && !isRecordingActive ? bodyDragGesture : nil)
                 .position(x: displayed.midX, y: displayed.midY)
 
             if allowsSelection && isSelected && !isRecordingActive {
@@ -529,7 +531,12 @@ private struct AudioElementStripContent: View {
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
-            .gesture(seekGesture(totalDuration: totalDuration, width: geo.size.width))
+            // The bar covers most of the clip. While selected, a drag on it
+            // must move the clip, so only a tap seeks.
+            .gesture(isSelected ? nil : seekGesture(totalDuration: totalDuration, width: geo.size.width))
+            .gesture(isSelected ? SpatialTapGesture().onEnded { tap in
+                player.seek(to: min(1, max(0, tap.location.x / geo.size.width)) * totalDuration)
+            } : nil)
         }
         .frame(maxHeight: .infinity)
     }

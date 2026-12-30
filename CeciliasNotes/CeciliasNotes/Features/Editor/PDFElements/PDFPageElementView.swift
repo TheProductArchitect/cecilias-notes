@@ -64,7 +64,9 @@ struct PDFPageElementView: View {
                         if !isSelected { isSelected = true }
                     }
                 )
-                .gesture(isSelected ? pageDragGesture : nil)
+                // Simultaneous: with `.gesture` the drag waits for the tap to fail
+                // and the element only jumps into place on release.
+                .simultaneousGesture(isSelected ? pageDragGesture : nil)
                 .gesture(isSelected ? pinchResizeGesture : nil)
                 .position(x: displayed.midX, y: displayed.midY)
 
