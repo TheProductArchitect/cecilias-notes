@@ -3,23 +3,57 @@ import SwiftUI
 
 struct MacAppCommands: Commands {
     @ObservedObject private var menuState = MacMenuState.shared
+    @Environment(\.openWindow) private var openWindow
+
+    /// Runs a command the library window handles, reopening that window
+    /// first if it was closed (otherwise nothing is listening).
+    private func inLibrary(_ action: @escaping @MainActor () -> Void) {
+        if MacWindowFocus.openLibraryWindow != nil {
+            action()
+            return
+        }
+        openWindow(id: MacWindowFocus.librarySceneID)
+        Task { @MainActor in
+            for _ in 0..<30 where MacWindowFocus.openLibraryWindow == nil {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            action()
+        }
+    }
 
     var body: some Commands {
+        CommandGroup(before: .windowList) {
+            Button("Library") {
+                if let window = MacWindowFocus.openLibraryWindow {
+                    window.makeKeyAndOrderFront(nil)
+                } else {
+                    openWindow(id: MacWindowFocus.librarySceneID)
+                }
+            }
+            .keyboardShortcut("0", modifiers: [.command, .shift])
+        }
+        CommandGroup(replacing: .help) {
+            Link("Cecilia's Notes Help",
+                 destination: URL(string: "https://venugopinath.me/cecilias-notes/support")!)
+        }
         CommandGroup(replacing: .newItem) {
-            Button("New Notebook") { NotificationCenter.default.post(name: .macNewNotebook, object: nil) }
+            Button("New Notebook") { inLibrary { NotificationCenter.default.post(name: .macNewNotebook, object: nil) } }
                 .keyboardShortcut("n")
             Button("New Subject") {
-                NotificationCenter.default.post(name: .macNewSubject, object: nil)
+                inLibrary { NotificationCenter.default.post(name: .macNewSubject, object: nil) }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             Menu("New from Template") {
                 ForEach(MacNotebookTemplate.allCases) { template in
                     Button(template.menuTitle) {
-                        NotificationCenter.default.post(
-                            name: .macNewFromTemplate,
-                            object: nil,
-                            userInfo: [MacTemplateHandoff.templateKey: template.rawValue]
-                        )
+                        inLibrary {
+                            NotificationCenter.default.post(
+                                name: .macNewFromTemplate,
+                                object: nil,
+                                userInfo: [MacTemplateHandoff.templateKey: template.rawValue]
+                            )
+                        }
                     }
                 }
             }
@@ -30,11 +64,11 @@ struct MacAppCommands: Commands {
             } else {
                 Menu("Open Recent") {
                     ForEach(menuState.recentNotebooks) { item in
-                        Button(item.title) { menuState.openNotebook(id: item.id) }
+                        Button(item.title) { inLibrary { menuState.openNotebook(id: item.id) } }
                     }
                 }
             }
-            Button("Open Most Recent") { menuState.openMostRecent() }
+            Button("Open Most Recent") { inLibrary { menuState.openMostRecent() } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(menuState.recentNotebooks.isEmpty)
             Button("Export…") { NotificationCenter.default.post(name: .macExport, object: nil) }
@@ -46,7 +80,7 @@ struct MacAppCommands: Commands {
         }
         CommandMenu("Find") {
             Button("Search Library…") {
-                NotificationCenter.default.post(name: .macOpenSearch, object: nil)
+                inLibrary { NotificationCenter.default.post(name: .macOpenSearch, object: nil) }
             }
             .keyboardShortcut("f")
             Button("Search in Notebook…") {
@@ -90,7 +124,7 @@ struct MacAppCommands: Commands {
         }
         CommandGroup(after: .undoRedo) {
             // Insert Text and Generate Quiz also work from the library.
-            Button("Insert Text") { NotificationCenter.default.post(name: .macInsertText, object: nil) }
+            Button("Insert Text") { inLibrary { NotificationCenter.default.post(name: .macInsertText, object: nil) } }
                 .keyboardShortcut("t")
             Group {
             Button("Insert Image…") {
@@ -128,7 +162,7 @@ struct MacAppCommands: Commands {
             }
             .disabled(!menuState.editorIsOpen)
             Button("Generate Quiz…") {
-                NotificationCenter.default.post(name: .macGenerateQuiz, object: nil)
+                inLibrary { NotificationCenter.default.post(name: .macGenerateQuiz, object: nil) }
             }
             Divider()
             Button("Copy Page as Image") {
@@ -165,7 +199,7 @@ struct MacAppCommands: Commands {
         }
         CommandMenu("Navigate") {
             Button("Command Palette…") {
-                NotificationCenter.default.post(name: .macOpenCommandPalette, object: nil)
+                inLibrary { NotificationCenter.default.post(name: .macOpenCommandPalette, object: nil) }
             }
             .keyboardShortcut("k")
             Divider()

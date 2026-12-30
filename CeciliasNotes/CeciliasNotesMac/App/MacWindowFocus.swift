@@ -57,6 +57,16 @@ struct MacWindowChromeFix: NSViewRepresentable {
 }
 
 enum MacWindowFocus {
+    static let librarySceneID = "library"
+
+    /// The library window if it is on screen or minimised, not closed.
+    @MainActor
+    static var openLibraryWindow: NSWindow? {
+        NSApp.windows.first {
+            $0.identifier?.rawValue == "library-main" && ($0.isVisible || $0.isMiniaturized)
+        }
+    }
+
     @MainActor
     static var isNotebookEditorKey: Bool {
         MacEditorPresentation.isInlineActive

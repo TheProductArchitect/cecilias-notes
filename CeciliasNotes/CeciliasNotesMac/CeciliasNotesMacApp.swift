@@ -30,7 +30,7 @@ struct CeciliasNotesMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: MacWindowFocus.librarySceneID) {
             MacRootView(showOnboarding: $showOnboarding)
                 .background(MacWindowTag(identifier: "library-main"))
                 .environmentObject(storageService)
