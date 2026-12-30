@@ -6,6 +6,35 @@ known-and-accepted.
 
 ---
 
+## Update — 2026-12-30 (3.1, branch `release-3.1`)
+
+### Fixed
+
+- Agent (MCP) writes merge: they no longer erase ink, pages or renames,
+  or bring back deleted notebooks (`InkbookImportSafetyTests`).
+- Deleted notebooks, pages, folders and subjects stay deleted: Core
+  Data's `isDeleted` shadows ours, so queries also check `deletedAt`
+  (`DeletedStaysDeletedTests`).
+- Opening the More menu with the keyboard up, or while recording, no
+  longer blocks the app (`RecordingMenuUITests`).
+- iPad Settings: privacy policy and keyboard shortcuts were dead links
+  (`SettingsUITests`).
+- Mac: duplicate View menu and Settings item removed.
+- Widget runs on iOS 17.6 (was 26.4); Xcode sample widget code removed.
+
+### Extra checks
+
+- `Scripts/mcp-e2e.sh <udid>` — real MCP server against the app.
+- `Scripts/comms-e2e.sh`, `Scripts/comms-e2e-mac.sh` — device to device.
+
+### Not covered
+
+Live iCloud sync, Apple Pencil, a real microphone, iOS 17.6 itself, and
+Mac windows/gestures in this round (the screen was locked). See
+OPEN_ISSUES #3 and #4 before submitting.
+
+---
+
 ## Update — 2026-07-18 (release-readiness push: Archive unblocked, audits closed)
 
 State of `main` at 3035dba. **The Archive path itself is now

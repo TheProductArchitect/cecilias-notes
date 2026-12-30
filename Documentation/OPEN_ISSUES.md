@@ -1,7 +1,7 @@
 # Open issues — unresolved
 
 Status tracker for bugs and gaps that are **known but not yet
-fixed**. Last reviewed 2026-07-18 (branch `main`).
+fixed**. Last reviewed 2026-12-30 (branch `release-3.1`).
 Resolved items should be deleted from this file, not struck
 through — git history is the archive.
 
@@ -90,69 +90,32 @@ defer only the genuinely-safe ones (never `state`).
 
 ---
 
-## 3. Something un-deletes soft-deleted rows on device — MEDIUM
+## 3. iCloud changes only arrive when the app is opened — MEDIUM
 
-**Symptom.** A 2026-07-07 device log showed six specific
-`TextContent`/`PageElement` rows flipping `isDeleted` back to
-`false` repeatedly — with CloudKit DB sync switched OFF in
-Settings, so the reverter is local, not a cloud echo.
-A 2026-07-10 device log adds a **Notebook** row to the pattern:
-`[Storage] reconcileSoftDelete notebook id=18FC7E35 — restored
-isDeleted (CloudKit echo)` — again with sync disabled at launch
-(`cloudKitDatabase: .none` in the same log), so the "(CloudKit
-echo)" attribution in that log line is wrong and misleading;
-the writer is local and now touches Notebook rows too.
+**Symptom.** `Info.plist` declares the `remote-notification`
+background mode, but neither app has a push entitlement
+(`aps-environment` on iOS, `com.apple.developer.aps-environment` on
+macOS). CloudKit announces remote changes with silent pushes, so
+without it another device's edits are expected to show up on launch or
+foreground rather than while the app is open. Found by inspection; not
+measured, because no test device was signed in to iCloud.
 
-A second 2026-07-10 capture showed the worst consequence yet: a
-**Page** row (`F157C5C8`) flapped in and out of the editor's
-fetched page list mid-session (9 pages → 8 → 9 across consecutive
-host rebuilds) with neither the purge nor the reconcile sweep
-logging anything — so the flapper is a third, still-silent
-writer. Every flap used to tear down and rebuild ALL page hosts
-(the freeze); the editor now reconciles hosts incrementally and
-logs `[Hosts] reconcile added=… removed=…` naming the exact page
-ids, which is the tripwire for identifying the writer.
-
-**In place now.** The visible damage is contained:
-`reconcileSoftDeleteFlags()` fixes each row at most once per
-session (`7a0a2e4`), so the sweep no longer loops (its own save
-re-fired `NSPersistentStoreRemoteChange` and rescheduled itself
-every 2 s). A row that reverts AFTER its one fix logs
-`REVERTED after an earlier fix this session — leaving it alone;
-find what is un-deleting this row`.
-
-**Why still open.** The guard stops the churn but the underlying
-writer is unidentified. Candidates: an importer merge that
-rebuilds elements without carrying `isDeleted`, or a relationship
-touch that resurrects tombstoned children on save.
-
-**Next step.** Collect the next device log; the warn-once line
-names the exact row + moment. Then breakpoint
-`willSave`/`didSave` on that row's ID and read the stack.
+**Next step.** Add the Push Notifications capability to both targets
+in Xcode (this also enables it on the App ID), then time an edit
+between two signed-in devices.
 
 ---
 
-## 4. Submitted binary lags the crash fixes — MEDIUM (process)
+## 4. In-app feedback address does not exist — HIGH (owner decision)
 
-**Symptom.** App Store review crashed the app twice. Xcode
-Organizer has the reports (device class iPad16,8, iPadOS 26.5):
-build 2.1(1) — SIGTRAP in the audio tap closures on Voice
-note/dictation (MainActor-isolated closure invoked on AVFAudio's
-queue); builds 2.1(1)+2.1(3) — SIGABRT re-presenting
-`UIColorPickerViewController` after eyedropper use inside the
-tool-palette popover.
+**Symptom.** Settings → about → send feedback writes to
+`feedback@ceciliasnotes.app`; the domain `ceciliasnotes.app` is not
+registered (NXDOMAIN, 2026-12-30), so every message bounces, and anyone
+who registers it would receive them. The privacy and support pages on
+venugopinath.me also returned HTTP 404 on 2026-12-29.
 
-**In place now.** Both root causes are fixed in `main` (tap
-closures made nonisolated on 2026-07-06 in `d360d2b`; color
-picker moved to a UIKit top-VC presenter on 2026-07-09).
-
-**Next step (updated 2026-07-10).** Version 3.0 (3) was
-submitted with the tap-closure fixes, but it PREDATES the
-2026-07-09/10 work: the color-picker eyedropper fix, the
-post-dictation hardening, the four-source ANR pass, and the
-scroll/ink/dictation + three-finger-undo fixes. The next archive
-from current `main` picks all of those up — cut it before the
-next review round.
+**Next step.** Pick a working address
+(`AboutSettingsView.feedbackAddress`) and deploy the web pages.
 
 ---
 
