@@ -478,7 +478,9 @@ struct ContinuousCanvasView: UIViewRepresentable {
 
         // External zoom (minimap, etc.)
         if abs(scrollView.zoomScale - viewModel.zoomScale) > 0.001 {
-            if !coord.suppressZoomUpdate {
+            // While a fit is on its way to the view model, the view model
+            // still holds the old zoom: don't put it back.
+            if !coord.suppressZoomUpdate, !coord.isFitZoomPending {
                 coord.suppressZoomUpdate = true
                 scrollView.setZoomScale(viewModel.zoomScale, animated: false)
                 coord.suppressZoomUpdate = false
@@ -503,6 +505,9 @@ struct ContinuousCanvasView: UIViewRepresentable {
         /// us out of cache and re-fit; otherwise we leave the user's
         /// in-flight zoom alone. iPad never reads this.
         var phoneFitAppliedForWidth: CGFloat = -1
+
+        /// The view model has not yet been told about a fit-to-width zoom.
+        var isFitZoomPending = false
 
         /// Size of all pages at zoom 1. Use this for layout maths, not
         /// `scrollView.contentSize`: UIKit scales that with the zoom.
@@ -1370,10 +1375,13 @@ struct ContinuousCanvasView: UIViewRepresentable {
             // Catch up the view-model now that we're past the layout
             // pass — but defer one runloop tick so the assignment
             // lands outside SwiftUI's update cycle.
-            let z = scrollView.zoomScale
-            DispatchQueue.main.async { [weak viewModel] in
-                guard let vm = viewModel, abs(vm.zoomScale - z) > 0.001 else { return }
-                vm.zoomScale = z
+            isFitZoomPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isFitZoomPending = false
+                guard let z = self.scrollView?.zoomScale,
+                      abs(self.viewModel.zoomScale - z) > 0.001 else { return }
+                self.viewModel.zoomScale = z
             }
         }
 

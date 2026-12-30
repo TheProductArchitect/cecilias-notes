@@ -165,6 +165,11 @@ same continuation twice (a final result followed by a daemon error),
 which traps. Now once-only (`SpeechResultOnce`). Not proven to be the
 reported crash.
 
+**Fourth candidate (2026-12-30), fixed.** Once a dictation filled its
+first page, every speech update added another page and blocked the main
+thread almost continuously (64 of 65 s in a simulated run). iOS ends an
+app that stays blocked, which looks like a crash. Not proven either.
+
 **To confirm the true frame.** On the iPad: Settings → Privacy &
 Security → Analytics & Improvements → Analytics Data → search
 "CeciliasNotes" → share the newest `.ips`. Or connect the iPad

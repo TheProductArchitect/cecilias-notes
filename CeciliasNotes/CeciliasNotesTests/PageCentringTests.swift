@@ -1,3 +1,4 @@
+import Combine
 import SwiftData
 import SwiftUI
 import XCTest
@@ -59,6 +60,21 @@ final class PageCentringTests: XCTestCase {
         viewModel.addPage()
         wait(1.5)
         try checkCentred(scrollView, "after adding a page")
+    }
+
+    /// A screen refresh right after the page is fitted must not undo it.
+    func test_fitSurvivesAnImmediateRefresh() throws {
+        let (scrollView, viewModel) = try openCanvas()
+        let width = window.bounds.width
+        for step in 1...6 {
+            window.frame.size.width = step % 2 == 0 ? width : width - 40
+            window.layoutIfNeeded()
+            viewModel.objectWillChange.send()
+            window.rootViewController?.view.setNeedsLayout()
+            window.layoutIfNeeded()
+            wait(0.3)
+            try checkCentred(scrollView, "refresh \(step)")
+        }
     }
 
     func test_pageIsCentred_whenZoomedOut() throws {
