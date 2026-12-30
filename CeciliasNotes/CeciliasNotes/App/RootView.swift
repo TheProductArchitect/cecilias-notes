@@ -139,6 +139,7 @@ struct RootView: View {
                     // calls no-op. Keeping the load out of the
                     // singleton's init means cold launch doesn't hitch
                     // on a 10MB JSON decode.
+                    .task { ShareInboxWatcher.shared.libraryDidAppear() }
                     .task {
                         await SearchIndexService.shared.loadAsync()
                         SearchIndexService.shared.refreshAll()

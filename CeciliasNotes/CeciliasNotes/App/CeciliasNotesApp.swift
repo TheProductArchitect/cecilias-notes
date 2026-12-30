@@ -137,6 +137,11 @@ struct CeciliasNotesApp: App {
         // container open creates a fresh empty DB.
         let ceciliasNotesDir = StorageService.ceciliasNotesDirectoryURL
         try? FileManager.default.removeItem(at: ceciliasNotesDir)
+
+        // A shared item left by an earlier test would open over this one.
+        if !ProcessInfo.processInfo.arguments.contains("-CNKeepShareInbox") {
+            ShareInboxWatcher.shared.removeAll()
+        }
     }
 
     var body: some Scene {

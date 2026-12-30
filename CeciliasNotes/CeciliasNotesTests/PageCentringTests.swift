@@ -66,6 +66,10 @@ final class PageCentringTests: XCTestCase {
     func test_fitSurvivesAnImmediateRefresh() throws {
         let (scrollView, viewModel) = try openCanvas()
         let width = window.bounds.width
+        // Only iPhone fits the page to the screen; iPad opens it at 100%.
+        let page = try XCTUnwrap(find(PageRenderer.self, in: scrollView)).bounds.width
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad && width - 40 < page,
+                      "The page is wider than this narrowed iPad window by design")
         for step in 1...6 {
             window.frame.size.width = step % 2 == 0 ? width : width - 40
             window.layoutIfNeeded()

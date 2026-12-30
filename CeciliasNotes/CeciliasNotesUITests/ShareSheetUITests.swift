@@ -30,5 +30,22 @@ final class ShareSheetUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 10), "the extension confirms the save")
         XCTAssertTrue(saved.waitForNonExistence(timeout: 10), "and closes by itself")
         XCTAssertEqual(safari.state, .runningForeground)
+
+        // The part that matters: the app shows it on a fresh start, even
+        // when it has never been opened before.
+        let app = XCUIApplication()
+        app.launchArguments += ["-uiTesting", "-CNKeepShareInbox"]
+        app.launch()
+        let name = app.textFields["Your name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText("Share")
+        app.buttons["Continue"].firstMatch.tap()
+        XCTAssertTrue(
+            app.textViews.matching(NSPredicate(format: "value CONTAINS 'example.com'"))
+                .firstMatch.waitForExistence(timeout: 20)
+                || app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'example.com'")).firstMatch.exists,
+            "the shared link opens as a note"
+        )
     }
 }

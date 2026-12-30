@@ -403,6 +403,7 @@ struct LibraryView: View {
                     let url = wrapper.url
                     sharedPDFURL = nil
                     ShareInboxWatcher.shared.consume(url)
+                    offerNextSharedItem()
                 },
                 mode: .library(
                     subjects: viewModel.subjects,
@@ -440,6 +441,7 @@ struct LibraryView: View {
                     let url = wrapper.url
                     sharedImageURL = nil
                     ShareInboxWatcher.shared.consume(url)
+                    offerNextSharedItem()
                 }
             )
         }
@@ -507,7 +509,7 @@ struct LibraryView: View {
         .onReceive(
             NotificationCenter.default.publisher(for: .shareInboxPDFArrived)
         ) { note in
-            guard let url = note.userInfo?["fileURL"] as? URL else { return }
+            guard let url = note.userInfo?["fileURL"] as? URL, !isHandlingSharedItem else { return }
             // If the editor cover is up, force-dismiss it back to the
             // library so the import picker sits on the home surface
             // instead of stranding the user inside whatever notebook
@@ -524,7 +526,7 @@ struct LibraryView: View {
         .onReceive(
             NotificationCenter.default.publisher(for: .shareInboxImageArrived)
         ) { note in
-            guard let url = note.userInfo?["fileURL"] as? URL else { return }
+            guard let url = note.userInfo?["fileURL"] as? URL, !isHandlingSharedItem else { return }
             if editingNotebook == nil {
                 sharedImageURL = SharedImageURL(url: url)
             } else {
@@ -535,7 +537,7 @@ struct LibraryView: View {
         .onReceive(
             NotificationCenter.default.publisher(for: .shareInboxCaptureArrived)
         ) { note in
-            guard let url = note.userInfo?["fileURL"] as? URL else { return }
+            guard let url = note.userInfo?["fileURL"] as? URL, !isHandlingSharedItem else { return }
             ingestShareCaptureFile(url)
         }
         // When the editor cover dismisses, drain any inbox arrival
@@ -551,6 +553,8 @@ struct LibraryView: View {
                 } else if let pending = pendingSharedImageURL {
                     pendingSharedImageURL = nil
                     sharedImageURL = pending
+                } else {
+                    offerNextSharedItem()
                 }
             }
         }
@@ -651,6 +655,22 @@ struct LibraryView: View {
         if deepLink.pendingQuickCapture {
             deepLink.pendingQuickCapture = false
             viewModel.createUntitledNotebookAndOpen()
+        }
+    }
+
+    /// One shared item at a time; the others wait in the inbox.
+    private var isHandlingSharedItem: Bool {
+        sharedPDFURL != nil || sharedImageURL != nil
+            || pendingSharedPDFURL != nil || pendingSharedImageURL != nil
+    }
+
+    /// Offer the next waiting item once the last picker or editor has
+    /// finished closing.
+    private func offerNextSharedItem() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard editingNotebook == nil, !isHandlingSharedItem else { return }
+            ShareInboxWatcher.shared.sweepNow()
         }
     }
 

@@ -11,7 +11,8 @@ import UIKit
 /// NSMetadataQuery needed.
 ///
 /// Lifecycle:
-///   • Started from app launch with `start()`.
+///   • Started from app launch with `start()`; the first sweep waits
+///     for the library (`libraryDidAppear()`).
 ///   • Sweeps on `UIApplication.didBecomeActiveNotification` so a
 ///     file shared while the app was in the background is picked up
 ///     the moment the user returns.
@@ -36,6 +37,7 @@ final class ShareInboxWatcher {
     private static let inboxFolderName = "ShareInbox"
 
     private var didStart = false
+    private var libraryIsReady = false
     /// Archives whose import is still running. Every foreground event
     /// sweeps the inbox, and a large archive takes seconds to import —
     /// a second sweep in that window imported the same file again and
@@ -51,47 +53,23 @@ final class ShareInboxWatcher {
             name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
-        // Purge anything left over from a previous run that's
-        // older than the freshness window. Earlier versions of
-        // this watcher kept cancelled files around so the user
-        // could "try again next launch", which in practice meant
-        // the picker re-popped every cold start with the same
-        // stale PDF forever. The picker's cancel handler now
-        // consumes the file too; this sweep covers historical
-        // accumulation.
-        purgeStaleFiles()
-        // First sweep on start so a launch-from-share-extension
-        // lands without waiting for the next foreground event.
-        sweepNow()
     }
 
-    /// Files older than 24h are treated as orphaned (interrupted
-    /// import, cancelled flow that didn't consume, etc.) and
-    /// deleted. Anything fresher is left for the upcoming sweep
-    /// to dispatch.
-    private func purgeStaleFiles() {
-        guard let inbox = inboxURL() else { return }
-        let fm = FileManager.default
-        guard let contents = try? fm.contentsOfDirectory(
-            at: inbox,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        let cutoff = Date().addingTimeInterval(-86_400)  // 24h
-        for file in contents {
-            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey])
-                .contentModificationDate) ?? .distantPast
-            guard modified < cutoff else { continue }
-            try? fm.removeItem(at: file)
-        }
+    /// Call once the library is on screen. It presents the pickers, so
+    /// anything announced earlier (during the splash) would be missed.
+    func libraryDidAppear() {
+        libraryIsReady = true
+        sweepNow()
     }
 
     @objc private func handleDidBecomeActive() {
         sweepNow()
     }
 
-    private func sweepNow() {
-        guard let inbox = inboxURL() else { return }
+    /// Files stay here, however old, until they are imported or cancelled:
+    /// the share sheet has already told the user they are saved.
+    func sweepNow() {
+        guard libraryIsReady, let inbox = inboxURL() else { return }
         let fm = FileManager.default
         guard let contents = try? fm.contentsOfDirectory(
             at: inbox,
@@ -99,16 +77,25 @@ final class ShareInboxWatcher {
             options: [.skipsHiddenFiles]
         ) else { return }
 
+        // Each PDF or image needs its own picker, so offer one at a time,
+        // after any links and text (those open a note straight away).
+        // The library asks for the next one when it is free again.
+        let hasCaptures = contents.contains { $0.pathExtension.lowercased() == "cnshare" }
+        var offeredPicker = hasCaptures
         for file in contents {
             let ext = file.pathExtension.lowercased()
             switch ext {
             case "pdf":
+                guard !offeredPicker else { continue }
+                offeredPicker = true
                 NotificationCenter.default.post(
                     name: .shareInboxPDFArrived,
                     object: nil,
                     userInfo: ["fileURL": file]
                 )
             case "png", "jpg", "jpeg", "heic", "heif":
+                guard !offeredPicker else { continue }
+                offeredPicker = true
                 NotificationCenter.default.post(
                     name: .shareInboxImageArrived,
                     object: nil,
@@ -156,6 +143,12 @@ final class ShareInboxWatcher {
     /// "delete" step lives next to the "read" step.
     func consume(_ fileURL: URL) {
         try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    /// UI tests only: start with an empty inbox.
+    func removeAll() {
+        guard let inbox = inboxURL() else { return }
+        try? FileManager.default.removeItem(at: inbox)
     }
 
     private func inboxURL() -> URL? {
