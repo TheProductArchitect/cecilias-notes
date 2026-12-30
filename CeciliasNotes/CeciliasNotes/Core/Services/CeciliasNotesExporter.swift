@@ -298,7 +298,7 @@ final class CeciliasNotesExporter {
         let origin = originBlock(for: notebook)
 
         return CeciliasNotesFile(
-            schema: "https://ceciliasnotes.app/schemas/inkbook/v1.json",
+            schema: "https://venugopinath.me/cecilias-notes/schemas/inkbook/v1.json",
             version: "1",
             id: notebook.id.uuidString,
             title: notebook.title,

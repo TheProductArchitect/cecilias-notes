@@ -43,6 +43,11 @@
     <key>com.apple.developer.ubiquity-kvstore-identifier</key>
     <string>$(TeamIdentifierPrefix)app.ceciliasnotes</string>
 
+    <!-- Silent CloudKit pushes, so other devices' changes arrive while the
+         app is open. Xcode switches this to production when distributing. -->
+    <key>aps-environment</key>
+    <string>development</string>
+
     <!-- App Group (shared with CeciliasNotesWidget) -->
     <key>com.apple.security.application-groups</key>
     <array>

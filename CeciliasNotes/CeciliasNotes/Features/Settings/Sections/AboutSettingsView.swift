@@ -8,7 +8,7 @@ struct AboutSettingsView: View {
     @Environment(\.theme) private var theme
     @State private var showsFeedbackAddress = false
 
-    private static let feedbackAddress = "feedback@ceciliasnotes.app"
+    private static let feedbackAddress = "nvg1996@gmail.com"
 
     var body: some View {
         ScrollView {
