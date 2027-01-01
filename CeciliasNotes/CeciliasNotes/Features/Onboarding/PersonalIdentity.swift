@@ -241,7 +241,7 @@ func libraryGreeting(forName name: String) -> String {
 //
 // Design — `reconcileAppIcon()` is idempotent and self-healing:
 //   • It derives the desired icon from the stored user name and, if
-//     the live `alternateIconName` doesn't match, runs a gated swap.
+//     the last icon it applied doesn't match, runs a gated swap.
 //     Nothing is consumed — a failed attempt simply leaves the
 //     mismatch in place for the next reconcile to retry.
 //   • It runs from `LibraryView.onAppear` (every launch and every
@@ -270,14 +270,14 @@ func libraryGreeting(forName name: String) -> String {
 /// system alerts) when several call sites reconcile at once.
 @MainActor private var iconReconcileInFlight = false
 
-/// Icon key this session already confirmed (or successfully set).
-/// `UIApplication.alternateIconName` is a synchronous LaunchServices
-/// round-trip (`LSApplicationRecord.alternateIconName` →
-/// `dispatch_sync`) on the main thread; with lsd busy it blocked the
-/// main thread indefinitely (sampled in unit-test hosts, 2026-11-06).
-/// Library onAppear / theme change / launch all reconcile, so query
-/// once per desired key per session instead of on every appearance.
-@MainActor private var iconKeyConfirmedThisSession: String??
+/// The icon this install last switched to; absent means the primary icon.
+///
+/// Never read `UIApplication.alternateIconName` instead: it waits on the
+/// system's icon service, which does not answer while the "You have changed
+/// the icon" alert is up. The library appears behind that alert on a first
+/// launch, so reading it there froze the whole app until the user tapped OK
+/// (found after App Review reported a crash at first launch in build 4).
+private let appliedIconKey = "ceciliasnotes.icon.applied"
 
 /// Hosted by XCTest (unit-test host app, or a `-uiTesting` UI run).
 /// Icon swaps are cosmetic and their system alert + LaunchServices
@@ -310,17 +310,10 @@ func reconcileAppIcon(preferredName: String? = nil) {
         ?? UserDefaults.standard.string(forKey: PersonalIdentity.nameKey)
         ?? ""
     let desiredKey = BrandIcon.variantKey(forName: name)
-    // Already matched this session — skip the LaunchServices query.
-    if case .some(let confirmed) = iconKeyConfirmedThisSession, confirmed == desiredKey { return }
+    guard !iconReconcileInFlight,
+          UserDefaults.standard.string(forKey: appliedIconKey) != desiredKey else { return }
     let app = UIApplication.shared
     guard app.supportsAlternateIcons else { return }
-    guard app.alternateIconName != desiredKey else {
-        iconKeyConfirmedThisSession = .some(desiredKey)
-        return
-    }
-    guard !iconReconcileInFlight else {
-        return
-    }
 
     iconReconcileInFlight = true
     IconUpdateGate.shared.whenReady {
@@ -364,7 +357,7 @@ private func setAlternateIconWithRetry(_ key: String?, attemptsLeft: Int) {
                     iconReconcileInFlight = false
                 }
             } else {
-                iconKeyConfirmedThisSession = .some(key)
+                UserDefaults.standard.set(key, forKey: appliedIconKey)
                 iconReconcileInFlight = false
             }
         }
