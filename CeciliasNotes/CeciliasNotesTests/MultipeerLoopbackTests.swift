@@ -81,7 +81,8 @@ final class MultipeerLoopbackTests: XCTestCase {
     /// A file that cleared auth either lands in the inbox or (simulator,
     /// no iCloud container) reports the inbox as unavailable. Anything
     /// else means the auth gauntlet rejected it.
-    private func assertFileAccepted(file: StaticString = #filePath, line: UInt = #line) {
+    private func assertFileAccepted(file: StaticString = #filePath, line: UInt = #line) async {
+        await sync.lastInboxWrite?.value
         switch sync.status {
         case .received(let name, _):
             XCTAssertEqual(name, peer.displayName, file: file, line: line)
@@ -94,12 +95,12 @@ final class MultipeerLoopbackTests: XCTestCase {
 
     // MARK: - Advertiser lane (MultipeerSyncService)
 
-    func test_advertiser_file_fromPairedPeer_isAccepted() throws {
+    func test_advertiser_file_fromPairedPeer_isAccepted() async throws {
         pair()
         let payload = try XCTUnwrap(MultipeerNotebookShare.buildFilePayload(
             filename: "\(UUID().uuidString).inkbook", body: Data("{}".utf8), key: key))
         sync.handlePayload(payload, from: peer)
-        assertFileAccepted()
+        await assertFileAccepted()
     }
 
     func test_advertiser_file_fromUnpairedPeer_isRejected() throws {
@@ -126,12 +127,12 @@ final class MultipeerLoopbackTests: XCTestCase {
         XCTAssertTrue(syncErrorText?.contains("HMAC mismatch") == true, "\(sync.status)")
     }
 
-    func test_advertiser_replayedPayload_isRejected() throws {
+    func test_advertiser_replayedPayload_isRejected() async throws {
         pair()
         let payload = try XCTUnwrap(MultipeerNotebookShare.buildFilePayload(
             filename: "\(UUID().uuidString).inkbook", body: Data("{}".utf8), key: key))
         sync.handlePayload(payload, from: peer)
-        assertFileAccepted()
+        await assertFileAccepted()
         sync.handlePayload(payload, from: peer)
         XCTAssertTrue(syncErrorText?.contains("Replay detected") == true, "\(sync.status)")
     }
@@ -237,12 +238,12 @@ final class MultipeerLoopbackTests: XCTestCase {
 
     // MARK: - Browser lane (MultipeerSendService)
 
-    func test_browser_file_fromPairedPeer_isAccepted() throws {
+    func test_browser_file_fromPairedPeer_isAccepted() async throws {
         pair()
         let payload = try XCTUnwrap(MultipeerNotebookShare.buildFilePayload(
             filename: "\(UUID().uuidString).ceciliabook", body: Data("{}".utf8), key: key))
         send.handleIncoming(payload, from: peer)
-        assertFileAccepted()
+        await assertFileAccepted()
     }
 
     func test_browser_notebookChanged_postsHint() {

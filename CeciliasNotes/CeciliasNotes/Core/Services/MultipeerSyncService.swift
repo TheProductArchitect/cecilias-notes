@@ -134,6 +134,7 @@ final class MultipeerSyncService: NSObject, ObservableObject {
     }()
 
     private var session: MCSession?
+    private(set) var lastInboxWrite: Task<Void, Never>?
     private var advertiser: MCNearbyServiceAdvertiser?
 
     /// Active pairing window. nil unless the user has tapped
@@ -655,18 +656,26 @@ final class MultipeerSyncService: NSObject, ObservableObject {
             return
         }
         let safeName = sanitizedFilename(filename ?? "")
-        guard let inbox = CeciliasNotesFileWatcher.sharedInboxURL() else {
-            status = .error("iCloud inbox unavailable — can't write the file")
-            return
-        }
-        let dest = inbox.appendingPathComponent(safeName)
-        do {
-            try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
-            try body.write(to: dest, options: .atomic)
-            status = .received(peerName: peer.displayName, filename: safeName)
-            CeciliasNotesFileWatcher.shared.rescan()
-        } catch {
-            status = .error("Couldn't save \(safeName): \(error.localizedDescription)")
+        let peerName = peer.displayName
+        // One at a time, in the order received: a newer copy of a notebook
+        // must not be overwritten by an older one. Up to 32 MB, so off main.
+        let previous = lastInboxWrite
+        lastInboxWrite = Task {
+            await previous?.value
+            guard let inbox = await CeciliasNotesFileWatcher.sharedInboxURL() else {
+                status = .error("iCloud inbox unavailable — can't write the file")
+                return
+            }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+                    try body.write(to: inbox.appendingPathComponent(safeName), options: .atomic)
+                }.value
+                status = .received(peerName: peerName, filename: safeName)
+                CeciliasNotesFileWatcher.shared.rescan()
+            } catch {
+                status = .error("Couldn't save \(safeName): \(error.localizedDescription)")
+            }
         }
     }
 

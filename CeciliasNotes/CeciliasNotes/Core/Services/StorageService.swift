@@ -68,8 +68,7 @@ final class StorageService: ObservableObject {
     nonisolated static var notebooksDirectoryURL: URL {
         let enabled = UserDefaults.standard.bool(forKey: "ceciliasnotes.icloud.sync.enabled")
         if enabled,
-           let icloudRoot = FileManager.default
-            .url(forUbiquityContainerIdentifier: nil)?
+           let icloudRoot = ICloudContainer.resolve()?
             .appendingPathComponent("Documents/Notebooks") {
             return icloudRoot
         }
@@ -102,10 +101,13 @@ final class StorageService: ObservableObject {
     init(container: ModelContainer) {
         self.container = container
         self.context   = container.mainContext
-        try? FileManager.default.createDirectory(
-            at: Self.notebooksDirectoryURL,
-            withIntermediateDirectories: true
-        )
+        // In the background: with iCloud on, this looks up the iCloud folder.
+        Task.detached(priority: .userInitiated) {
+            try? FileManager.default.createDirectory(
+                at: Self.notebooksDirectoryURL,
+                withIntermediateDirectories: true
+            )
+        }
     }
 
     /// Timestamp of the launch-time purge + reconcile in `init()`.
@@ -458,28 +460,19 @@ final class StorageService: ObservableObject {
 // MARK: - File helpers
 
 private extension StorageService {
-    func notebookDir(_ notebookId: UUID) -> URL {
-        Self.notebooksDirectoryURL.appendingPathComponent(notebookId.uuidString)
-    }
-    func mediaDir(_ notebookId: UUID) -> URL {
-        notebookDir(notebookId).appendingPathComponent("media")
-    }
-    func audioDir(_ notebookId: UUID) -> URL {
-        notebookDir(notebookId).appendingPathComponent("audio")
-    }
-    func exportsDir(_ notebookId: UUID) -> URL {
-        notebookDir(notebookId).appendingPathComponent("exports")
-    }
-
-    func ensureDir(_ url: URL) throws {
-        do {
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        } catch {
-            throw CeciliasNotesStorageError.fileWriteFailed(error)
+    /// In the background, since with iCloud file sync on the folder is in
+    /// iCloud Drive. Nothing needs it straight away: whatever writes there
+    /// creates it too.
+    func makeNotebookFolder(_ notebookId: UUID) {
+        Task.detached(priority: .utility) {
+            try? FileManager.default.createDirectory(
+                at: Self.notebooksDirectoryURL.appendingPathComponent(notebookId.uuidString),
+                withIntermediateDirectories: true
+            )
         }
     }
 
-    func directorySize(at url: URL) -> Int64 {
+    nonisolated static func directorySize(at url: URL) -> Int64 {
         guard let enumerator = FileManager.default.enumerator(
             at: url,
             includingPropertiesForKeys: [.fileSizeKey],
@@ -999,7 +992,7 @@ extension StorageService {
         NotebookOriginRecorder.stampCreation(on: notebook)
 
         try context.save()
-        try ensureDir(notebookDir(notebook.id))
+        makeNotebookFolder(notebook.id)
         scheduleSpotlightReindex(for: notebook)
         scheduleWidgetSnapshot()
         CeciliasNotesExporter.shared.export(notebook)
@@ -1290,7 +1283,7 @@ extension StorageService {
 
         copy.totalPageCount = (copy.pages ?? []).count
         try context.save()
-        try ensureDir(notebookDir(copy.id))
+        makeNotebookFolder(copy.id)
         scheduleSpotlightReindex(for: copy)
         scheduleWidgetSnapshot()
         return copy
@@ -1309,20 +1302,6 @@ extension StorageService {
         notebook.thumbnailData = data
         notebook.markModified()
         try context.save()
-    }
-
-    // MARK: - Private file copy helper
-
-    private func copyFile(from src: URL, to dst: URL) async throws {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: src.path) else { return }
-        do {
-            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-            // Coordinator-wrapped when destination is in the iCloud container.
-            try Self.copyFile(at: src, to: dst)
-        } catch {
-            throw CeciliasNotesStorageError.fileWriteFailed(error)
-        }
     }
 }
 
@@ -2134,7 +2113,12 @@ extension StorageService {
 
 extension StorageService {
 
+    /// Walks every file the app owns, so it runs off the main thread.
     func localStorageUsed() async -> StorageInfo {
+        await Task.detached(priority: .utility) { Self.measureLocalStorage() }.value
+    }
+
+    nonisolated private static func measureLocalStorage() -> StorageInfo {
         let fm = FileManager.default
 
         let dbURL   = Self.ceciliasNotesDirectoryURL.appendingPathComponent("ceciliasnotes.sqlite")
@@ -2149,8 +2133,8 @@ extension StorageService {
             options: .skipsHiddenFiles
         )) ?? []
         for dir in notebookDirs {
-            mediaBytes += directorySize(at: dir.appendingPathComponent("media"))
-            audioBytes += directorySize(at: dir.appendingPathComponent("audio"))
+            mediaBytes += Self.directorySize(at: dir.appendingPathComponent("media"))
+            audioBytes += Self.directorySize(at: dir.appendingPathComponent("audio"))
         }
 
         // The per-notebook folders above are the pre-V6 layout — nothing
@@ -2159,13 +2143,11 @@ extension StorageService {
         // Audio Recordings" stayed disabled ("No recordings") however
         // much was recorded. Recordings, lectures, images and PDFs live
         // in the unified MediaAttachments tree.
-        let unified = await Task.detached(priority: .utility) {
-            MediaStorage.diagnostics()
-        }.value
+        let unified = MediaStorage.diagnostics()
         audioBytes += unified.audioBytes + unified.lectureBytes
         mediaBytes += unified.imageBytes
-            + directorySize(at: MediaStorage.pdfDirectory)
-            + directorySize(at: MediaStorage.pdfPreviewDirectory)
+            + Self.directorySize(at: MediaStorage.pdfDirectory)
+            + Self.directorySize(at: MediaStorage.pdfPreviewDirectory)
 
         return StorageInfo(
             totalBytes: dbBytes + mediaBytes + audioBytes,
@@ -2255,7 +2237,7 @@ extension StorageService {
     }
 
     func exportedPDFsSizeBytes() -> Int64 {
-        directorySize(at: Self.globalExportsDirectory)
+        Self.directorySize(at: Self.globalExportsDirectory)
     }
 
     func audioSizeBytes() -> Int64 {
@@ -2265,7 +2247,7 @@ extension StorageService {
             includingPropertiesForKeys: nil,
             options: .skipsHiddenFiles
         )) ?? []
-        return dirs.reduce(0) { $0 + directorySize(at: $1.appendingPathComponent("audio")) }
+        return dirs.reduce(0) { $0 + Self.directorySize(at: $1.appendingPathComponent("audio")) }
     }
 
     func notebookCount() -> Int {
@@ -2470,8 +2452,12 @@ extension StorageService {
     }
 
     private func purgeNotebookFiles(_ notebook: Notebook) {
-        let dir = notebookDir(notebook.id)
-        try? FileManager.default.removeItem(at: dir)
+        let notebookId = notebook.id
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(
+                at: Self.notebooksDirectoryURL.appendingPathComponent(notebookId.uuidString)
+            )
+        }
         // Side-channel stores live in UserDefaults — wipe entries for
         // every page in the purged notebook so the dictionaries don't
         // accumulate orphaned mappings over time.

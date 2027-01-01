@@ -22,9 +22,8 @@ enum QuizMCPExchange {
         questionCount: Int,
         existingQuestionCount: Int,
         documents: [QuizSourceDocument]
-    ) -> URL? {
-        guard let inbox = CeciliasNotesFileWatcher.sharedInboxURL() else { return nil }
-        try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+    ) async -> URL? {
+        guard let inbox = await CeciliasNotesFileWatcher.sharedInboxURL() else { return nil }
 
         let requestID = UUID()
         let body = RequestEnvelope(
@@ -50,15 +49,18 @@ enum QuizMCPExchange {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(body) else { return nil }
 
-        // Coordinated write so iCloud picks up the file cleanly.
-        var coordError: NSError?
-        var resultURL: URL?
-        let coord = NSFileCoordinator()
-        coord.coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { written in
-            try? data.write(to: written, options: .atomic)
-            resultURL = written
-        }
-        return resultURL
+        // Coordinated write so iCloud picks up the file cleanly. It can wait
+        // on iCloud, so never on the main thread.
+        return await Task.detached(priority: .userInitiated) {
+            try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+            var coordError: NSError?
+            var resultURL: URL?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { written in
+                try? data.write(to: written, options: .atomic)
+                resultURL = written
+            }
+            return resultURL
+        }.value
     }
 
     // MARK: - JSON shapes

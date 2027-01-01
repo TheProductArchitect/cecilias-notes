@@ -27,7 +27,6 @@ final class CeciliasNotesExporter {
     static let shared = CeciliasNotesExporter()
     private init() {}
 
-    private static let containerIdentifier = "iCloud.app.ceciliasnotes"
     // ISO8601DateFormatter is documented thread-safe (unlike
     // DateFormatter); the export builds read it off-main.
     nonisolated(unsafe) private static let iso = ISO8601DateFormatter()
@@ -101,7 +100,7 @@ final class CeciliasNotesExporter {
                     )
                     guard let notebook = (try? context.fetch(descriptor))?.first else { continue }
                     let file = buildFile(for: notebook, context: context)
-                    await writeFile(file, notebookId: notebookId)
+                    writeFile(file, notebookId: notebookId)
                 }
                 completion?()
             }
@@ -112,7 +111,7 @@ final class CeciliasNotesExporter {
     /// notebook so MCP tools stop seeing it in list/search results.
     nonisolated func removeExport(for notebookId: UUID) {
         Task.detached(priority: .utility) {
-            await Self.deleteExportFile(for: notebookId)
+            Self.deleteExportFile(for: notebookId)
         }
     }
 
@@ -148,11 +147,14 @@ final class CeciliasNotesExporter {
         return try? encoder.encode(file)
     }
 
-    // MARK: - File-system helpers (nonisolated)
+    // MARK: - File-system helpers
+    //
+    // `nonisolated` is required, not decoration: without it these run on the
+    // main actor, which then waits on iCloud for every notebook at launch and
+    // while the app is being closed (where iOS kills an app that stalls).
 
-    private static func mcpNotebooksURL() -> URL? {
-        FileManager.default
-            .url(forUbiquityContainerIdentifier: containerIdentifier)?
+    nonisolated private static func mcpNotebooksURL() -> URL? {
+        ICloudContainer.resolve()?
             .appendingPathComponent("Documents")
             .appendingPathComponent("MCP")
             .appendingPathComponent("notebooks")
@@ -165,7 +167,7 @@ final class CeciliasNotesExporter {
     /// lowercase variant left over from an older MCP version still
     /// resolves to the right file on disk instead of triggering a
     /// stale duplicate write.
-    private static func exportURL(for notebookId: UUID) -> URL? {
+    nonisolated private static func exportURL(for notebookId: UUID) -> URL? {
         mcpNotebooksURL()?.appendingPathComponent("\(notebookId.uuidString).inkbook")
     }
 
@@ -175,7 +177,7 @@ final class CeciliasNotesExporter {
     /// for a case-insensitive UUID match (covers files written by
     /// older lowercase-emitting MCP versions). Returns nil when no
     /// match exists.
-    private static func existingExportURL(for notebookId: UUID) -> URL? {
+    nonisolated private static func existingExportURL(for notebookId: UUID) -> URL? {
         guard let canonical = exportURL(for: notebookId) else { return nil }
         if FileManager.default.fileExists(atPath: canonical.path) { return canonical }
         guard let dir = mcpNotebooksURL(),
@@ -192,7 +194,8 @@ final class CeciliasNotesExporter {
         return nil
     }
 
-    private static func writeFile(_ file: CeciliasNotesFile, notebookId: UUID) async {
+    nonisolated private static func writeFile(_ file: CeciliasNotesFile, notebookId: UUID) {
+        assert(!Thread.isMainThread) // test builds only
         guard let dir = mcpNotebooksURL() else { return }
         // Resolve to an existing (potentially lowercase) URL when
         // present so we overwrite the same file an older MCP wrote
@@ -215,7 +218,8 @@ final class CeciliasNotesExporter {
         }
     }
 
-    private static func deleteExportFile(for notebookId: UUID) async {
+    nonisolated private static func deleteExportFile(for notebookId: UUID) {
+        assert(!Thread.isMainThread) // test builds only
         // Use the case-insensitive lookup so a lowercase variant
         // left over from an older MCP gets deleted too.
         guard let fileURL = existingExportURL(for: notebookId) else { return }

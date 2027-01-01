@@ -28,6 +28,7 @@ final class CeciliasNotesFileWatcher {
     static let shared = CeciliasNotesFileWatcher()
 
     private var query: NSMetadataQuery?
+    private var starting: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     /// `lastSeenModification[url] = mtime` — used to suppress
     /// re-imports when the metadata query fires for an unchanged
@@ -67,29 +68,37 @@ final class CeciliasNotesFileWatcher {
         NotificationCenter.default.post(name: .ceciliasNotesInboxEventsChanged, object: nil)
     }
 
-    /// Container identifier from the .entitlements file. Must match
-    /// `com.apple.developer.ubiquity-container-identifiers` exactly.
-    private static let containerIdentifier = "iCloud.app.ceciliasnotes"
-
     private init() {}
 
     /// Boot the watcher. Idempotent — safe to call from `App.onAppear`
     /// every cold launch. Resolves the Inbox URL, ensures the folder
     /// exists, then starts the metadata query.
     func start() {
-        guard query == nil else { return }
-        guard let inbox = inboxURL() else {
-            log("iCloud ubiquity container unavailable; watcher idle.")
-            return
+        guard query == nil, starting == nil else { return }
+        starting = Task {
+            // Off the main thread: finding the iCloud folder can take
+            // seconds the first time on a device.
+            let inbox = await Task.detached(priority: .utility) { () -> URL? in
+                guard let inbox = Self.inbox(in: ICloudContainer.resolve()) else { return nil }
+                // Materialise the inbox directory inside the container so the
+                // user can see it in Files.app even when empty, and so the
+                // metadata query has a concrete path to scan.
+                try? FileManager.default.createDirectory(
+                    at: inbox, withIntermediateDirectories: true
+                )
+                return inbox
+            }.value
+            guard !Task.isCancelled else { return }
+            starting = nil
+            guard let inbox else {
+                log("iCloud ubiquity container unavailable; watcher idle.")
+                return
+            }
+            startQuery(inbox: inbox)
         }
+    }
 
-        // Materialise the inbox directory inside the container so the
-        // user can see it in Files.app even when empty, and so the
-        // metadata query has a concrete path to scan.
-        try? FileManager.default.createDirectory(
-            at: inbox, withIntermediateDirectories: true
-        )
-
+    private func startQuery(inbox: URL) {
         let q = NSMetadataQuery()
         q.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
         // `BEGINSWITH` matches anything inside the Inbox subtree; the
@@ -133,6 +142,8 @@ final class CeciliasNotesFileWatcher {
     /// Stop the watcher and drop all observers. Used on test teardown
     /// and when the user signs out of iCloud.
     func stop() {
+        starting?.cancel()
+        starting = nil
         query?.stop()
         query = nil
         for token in observers { NotificationCenter.default.removeObserver(token) }
@@ -226,23 +237,17 @@ final class CeciliasNotesFileWatcher {
         }
     }
 
-    /// Public read of the Inbox URL so the MCP request writer can place
-    /// outgoing files alongside incoming ones.
-    static func sharedInboxURL() -> URL? {
-        FileManager.default
-            .url(forUbiquityContainerIdentifier: containerIdentifier)?
-            .appendingPathComponent("Documents")
-            .appendingPathComponent("Inbox")
+    /// The Inbox, so the MCP request writer can place outgoing files
+    /// alongside incoming ones. Nil without iCloud.
+    static func sharedInboxURL() async -> URL? {
+        inbox(in: await ICloudContainer.url())
     }
 
-    /// Absolute URL of the iCloud Inbox folder, or nil when the
-    /// device has no iCloud account / sandbox can't reach the
-    /// container. Uses the explicit container identifier from the
-    /// entitlements file rather than `nil` so the resolution is
-    /// deterministic when multiple containers are provisioned.
-    private func inboxURL() -> URL? {
-        FileManager.default
-            .url(forUbiquityContainerIdentifier: Self.containerIdentifier)?
+    /// The Inbox if the iCloud folder is already known. For display.
+    static var knownInboxURL: URL? { inbox(in: ICloudContainer.knownURL) }
+
+    nonisolated private static func inbox(in container: URL?) -> URL? {
+        container?
             .appendingPathComponent("Documents")
             .appendingPathComponent("Inbox")
     }

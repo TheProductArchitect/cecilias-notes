@@ -89,8 +89,7 @@ final class CloudSyncManager: ObservableObject {
         guard !isEnabled else { return }
         try verifyiCloudAvailable()
 
-        guard let ubiquityRoot = FileManager.default
-            .url(forUbiquityContainerIdentifier: nil)?
+        guard let ubiquityRoot = await ICloudContainer.url()?
             .appendingPathComponent("Documents/Notebooks")
         else { throw CloudSyncError.iCloudUnavailable }
 
@@ -128,8 +127,7 @@ final class CloudSyncManager: ObservableObject {
     func disable() async throws {
         guard isEnabled else { return }
 
-        guard let ubiquityRoot = FileManager.default
-            .url(forUbiquityContainerIdentifier: nil)?
+        guard let ubiquityRoot = await ICloudContainer.url()?
             .appendingPathComponent("Documents/Notebooks")
         else {
             UserDefaults.standard.set(false, forKey: Self.enabledKey)
@@ -219,26 +217,28 @@ final class CloudSyncManager: ObservableObject {
         syncStatus = .checking
 
         // Download any items marked as not downloaded by the OS
-        guard let ubiquityURL = ubiquityDocumentsURL() else {
+        guard let ubiquityURL = await ubiquityDocumentsURL() else {
             syncStatus = .error(CloudSyncError.iCloudUnavailable.localizedDescription)
             return
         }
 
         let notebooksDest = ubiquityURL.appendingPathComponent("Notebooks")
-        let fm = FileManager.default
-        let items = (try? fm.contentsOfDirectory(
-            at: notebooksDest,
-            includingPropertiesForKeys: [.ubiquitousItemDownloadingStatusKey],
-            options: .skipsHiddenFiles
-        )) ?? []
+        await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let items = (try? fm.contentsOfDirectory(
+                at: notebooksDest,
+                includingPropertiesForKeys: [.ubiquitousItemDownloadingStatusKey],
+                options: .skipsHiddenFiles
+            )) ?? []
 
-        for item in items {
-            let status = try? item.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
-                .ubiquitousItemDownloadingStatus
-            if status != .current {
-                try? fm.startDownloadingUbiquitousItem(at: item)
+            for item in items {
+                let status = try? item.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+                    .ubiquitousItemDownloadingStatus
+                if status != .current {
+                    try? fm.startDownloadingUbiquitousItem(at: item)
+                }
             }
-        }
+        }.value
 
         await runMetadataQuery()
     }
@@ -270,11 +270,12 @@ final class CloudSyncManager: ObservableObject {
     /// Runs one NSMetadataQuery gather and folds the result into
     /// `syncStatus`. Returns `true` while items are still in flight.
     private func runSingleMetadataPass() async -> Bool {
+        let notebooksPath = await ubiquityDocumentsURL()?.appendingPathComponent("Notebooks").path ?? ""
         let query = NSMetadataQuery()
         query.predicate = NSPredicate(
             format: "%K BEGINSWITH %@",
             NSMetadataItemPathKey,
-            (ubiquityDocumentsURL()?.appendingPathComponent("Notebooks").path ?? "")
+            notebooksPath
         )
         query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
 
@@ -349,10 +350,8 @@ final class CloudSyncManager: ObservableObject {
         }
     }
 
-    private func ubiquityDocumentsURL() -> URL? {
-        FileManager.default
-            .url(forUbiquityContainerIdentifier: nil)?
-            .appendingPathComponent("Documents")
+    private func ubiquityDocumentsURL() async -> URL? {
+        await ICloudContainer.url()?.appendingPathComponent("Documents")
     }
 }
 

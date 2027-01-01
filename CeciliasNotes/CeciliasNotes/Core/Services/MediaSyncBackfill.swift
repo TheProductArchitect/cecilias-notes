@@ -37,6 +37,14 @@ enum MediaSyncBackfill {
         }
     }
 
+    /// File reads stay off the main thread; only the row updates run on it.
+    private static func read(_ url: URL) async -> Data? {
+        await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+            return data
+        }.value
+    }
+
     @MainActor
     private static func runPass() async {
         let ctx = StorageService.shared.context
@@ -45,11 +53,11 @@ enum MediaSyncBackfill {
         let images = (try? ctx.fetch(imageDescriptor)) ?? []
         var imagesBackfilled = 0
         for row in images {
-            if row.imageData != nil { continue }
+            guard row.modelContext != nil, row.imageData == nil else { continue }
             let url = row.fileURL
-            guard FileManager.default.fileExists(atPath: url.path),
-                  let data = try? Data(contentsOf: url),
-                  !data.isEmpty
+            guard let data = await read(url),
+                  // The user may have deleted it meanwhile.
+                  row.modelContext != nil, !row.isDeleted
             else { continue }
             row.imageData = data
             row.updatedAt = Date()
@@ -60,11 +68,11 @@ enum MediaSyncBackfill {
         let audios = (try? ctx.fetch(audioDescriptor)) ?? []
         var audioBackfilled = 0
         for row in audios {
-            if row.audioData != nil { continue }
+            guard row.modelContext != nil, row.audioData == nil else { continue }
             let url = row.fileURL
-            guard FileManager.default.fileExists(atPath: url.path),
-                  let data = try? Data(contentsOf: url),
-                  !data.isEmpty
+            guard let data = await read(url),
+                  // The user may have deleted it meanwhile.
+                  row.modelContext != nil, !row.isDeleted
             else { continue }
             row.audioData = data
             row.updatedAt = Date()

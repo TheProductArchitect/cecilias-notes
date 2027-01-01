@@ -16,7 +16,7 @@ extension StorageService {
     nonisolated static var isUsingiCloudStorage: Bool {
         let enabled = UserDefaults.standard.bool(forKey: "ceciliasnotes.icloud.sync.enabled")
         guard enabled else { return false }
-        return FileManager.default.url(forUbiquityContainerIdentifier: nil) != nil
+        return ICloudContainer.resolve() != nil
     }
 
     /// Atomically writes data to a URL. Coordinates through NSFileCoordinator

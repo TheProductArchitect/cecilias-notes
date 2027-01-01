@@ -84,4 +84,47 @@ final class RealFirstRunUITests: XCTestCase {
         clearAlerts(app)
         check(app, "end")
     }
+
+    /// Every iCloud lookup takes 2 s here. Nothing may wait for one on the
+    /// main thread: not launch, saving, closing the app, or settings.
+    @MainActor private func slowICloud(_ name: String, extra: [String]) throws {
+        let log = "/tmp/cn-stalls/slow-icloud-\(name)-\(UIDevice.current.name.filter(\.isLetter)).jsonl"
+        try? FileManager.default.createDirectory(atPath: "/tmp/cn-stalls", withIntermediateDirectories: true)
+        for f in [log, log + ".main"] { try? FileManager.default.removeItem(atPath: f) }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-CNSlowICloud", "2", "-CNStallLog", log] + extra
+        app.launch()
+        let name = app.textFields["Your name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15))
+        name.tap(); name.typeText("Alex\n")
+        let subject = app.buttons["+ new subject"].firstMatch
+        XCTAssertTrue(subject.waitForExistence(timeout: 10))
+        subject.tap()
+        if app.keyboards.firstMatch.waitForExistence(timeout: 4) { app.typeText("\n") }
+        let notebook = app.buttons["+ new notebook"].firstMatch
+        XCTAssertTrue(notebook.waitForExistence(timeout: 8))
+        notebook.tap()
+        XCTAssertTrue(app.waitForEditor(timeout: 15))
+        for y in [0.5, 0.6] {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: y))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: y)))
+        }
+        for _ in 0..<2 {
+            XCUIDevice.shared.press(.home)
+            sleep(3)
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+            sleep(3)
+        }
+        let waits = (try? String(contentsOfFile: log + ".main", encoding: .utf8)) ?? ""
+        XCTAssertEqual(waits, "", "Waited for iCloud on the main thread")
+        let stalls = ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n")
+        print("CN-STALLS \(log): \(stalls.joined(separator: " "))")
+    }
+
+    @MainActor func test_slowICloud() throws { try slowICloud("default", extra: []) }
+
+    @MainActor func test_slowICloud_fileSyncOn() throws {
+        try slowICloud("filesync", extra: ["-ceciliasnotes.icloud.sync.enabled", "YES"])
+    }
 }

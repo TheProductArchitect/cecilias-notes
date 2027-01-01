@@ -12,7 +12,9 @@ enum MacImportService {
         notebookId: UUID,
         context: ModelContext
     ) async -> Bool {
-        guard let data = try? Data(contentsOf: sourceURL),
+        // The file may still be in iCloud; reading it downloads it.
+        let bytes = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: sourceURL) }.value
+        guard let data = bytes,
               let image = PlatformImageFactory.from(data: data) else { return false }
 
         let pageDescriptor = FetchDescriptor<Page>(

@@ -508,7 +508,7 @@ struct CloudSettingsView: View {
     /// `~/Library/Mobile Documents/…/Inbox` tail. Nil when iCloud
     /// isn't available (the watcher couldn't resolve a container).
     private func inboxPathDisplay() -> String? {
-        guard let url = CeciliasNotesFileWatcher.sharedInboxURL() else { return nil }
+        guard let url = CeciliasNotesFileWatcher.knownInboxURL else { return nil }
         let path = url.path
         // Trim the device-specific prefix; keep the container-
         // relative portion that's stable across devices.

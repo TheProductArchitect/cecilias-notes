@@ -140,7 +140,7 @@ final class QuizGenerationService: ObservableObject {
             // user can regenerate via the detail view.
             let title = fetchQuiz(id: quizID)?.title ?? "new quiz"
             let existing = fetchQuiz(id: quizID)?.orderedQuestions.count ?? 0
-            QuizMCPExchange.writeRequest(
+            await QuizMCPExchange.writeRequest(
                 quizID: quizID,
                 title: title,
                 format: format,

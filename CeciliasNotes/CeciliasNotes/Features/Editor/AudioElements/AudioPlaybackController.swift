@@ -81,14 +81,15 @@ final class AudioPlaybackController: NSObject, ObservableObject {
         do {
             let p = try AVAudioPlayer(contentsOf: url)
             p.delegate = self
-            let prepared = p.prepareToPlay()
+            // No `prepareToPlay()` here: it waits on the audio system, and this
+            // runs for every clip as its page appears. `togglePlayPause` does it.
             self.player = p
             self.loadedURL = url
             self.duration = p.duration
             self.currentTime = 0
             self.isPlaying = false
             #if DEBUG
-            dlog("[AudioPlayback] load() OK — prepared=\(prepared) duration=\(p.duration) numberOfChannels=\(p.numberOfChannels) format=\(String(describing: p.format))")
+            dlog("[AudioPlayback] load() OK — duration=\(p.duration) numberOfChannels=\(p.numberOfChannels) format=\(String(describing: p.format))")
             #endif
         } catch {
             #if DEBUG
@@ -114,7 +115,9 @@ final class AudioPlaybackController: NSObject, ObservableObject {
                 guard let self else {
                     return
                 }
-                await Self.configureAudioSession()
+                await Task.detached(priority: .userInitiated) {
+                    await Self.configureAudioSession()
+                }.value
                 guard let player = self.player else {
                     return
                 }
@@ -224,7 +227,8 @@ final class AudioPlaybackController: NSObject, ObservableObject {
     /// session was already active from a prior load, but failed
     /// fresh-out-of-recording when the recorder's `setActive(false)`
     /// had just torn it down.
-    private static func configureAudioSession() async {
+    /// Waits on the audio system, so call it off the main thread.
+    nonisolated private static func configureAudioSession() async {
         let session = AVAudioSession.sharedInstance()
         var firstCategoryOK = false
         do {
