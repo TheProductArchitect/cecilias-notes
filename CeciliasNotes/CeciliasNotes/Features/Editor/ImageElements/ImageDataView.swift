@@ -121,7 +121,7 @@ struct ImageDataView: View {
         let cropW = content.cropWidth
         let cropH = content.cropHeight
         let loaded: UIImage? = await Task.detached(priority: .userInitiated) {
-            guard let raw = UIImage(data: data) else { return nil }
+            guard let raw = SizedImage.load(data, maxPixels: SizedImage.page, cropped: (cropW, cropH)) else { return nil }
             return Self.applyCrop(to: raw, x: cropX, y: cropY, w: cropW, h: cropH)
         }.value
         await MainActor.run {
@@ -158,7 +158,7 @@ struct ImageDataView: View {
         let cropW = content.cropWidth
         let cropH = content.cropHeight
         let loaded: UIImage? = await Task.detached(priority: .userInitiated) {
-            guard let raw = UIImage(contentsOfFile: path) else { return nil }
+            guard let raw = SizedImage.load(path: path, maxPixels: SizedImage.page, cropped: (cropW, cropH)) else { return nil }
             return Self.applyCrop(to: raw, x: cropX, y: cropY, w: cropW, h: cropH)
         }.value
         await MainActor.run {

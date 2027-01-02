@@ -31,8 +31,10 @@ enum ShareImageImporter {
         from sourceURL: URL,
         destination: Destination
     ) async -> UUID? {
-        guard let data = try? Data(contentsOf: sourceURL),
-              let image = UIImage(data: data) else { return nil }
+        let loaded = await Task.detached(priority: .userInitiated) {
+            (try? Data(contentsOf: sourceURL)).flatMap { SizedImage.load($0, maxPixels: SizedImage.stored) }
+        }.value
+        guard let image = loaded else { return nil }
 
         let context = StorageService.shared.context
 

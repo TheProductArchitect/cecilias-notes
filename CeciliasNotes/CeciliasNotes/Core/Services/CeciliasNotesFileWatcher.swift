@@ -200,40 +200,50 @@ final class CeciliasNotesFileWatcher {
                 recordEvent(filename: url.lastPathComponent, kind: .detected)
             }
 
-            // Dispatch by extension and filename prefix.
-            switch url.pathExtension.lowercased() {
-            case "inkbook":
-                recordEvent(filename: url.lastPathComponent, kind: .imported)
-                // Consume the file only when this device passes the
-                // notebook on through iCloud. With database sync off it
-                // must stay for the user's other devices.
-                CeciliasNotesImporter.shared.importFile(
-                    at: url,
-                    consume: CloudKitContainerState.status == .privateDatabase
-                )
-            case NotebookArchive.fileExtension:
-                // Full-fidelity notebook received (multipeer send or a
-                // .ceciliabook dropped into the Inbox). Import as a
-                // fresh editable copy with all elements + media —
-                // decode runs off-main (`importArchiveAsync`); only
-                // the SwiftData reconstruct touches the main actor.
-                recordEvent(filename: url.lastPathComponent, kind: .imported)
-                Task { @MainActor in
-                    if let nb = await NotebookArchiveIO.importArchive(from: url) {
-                        MultipeerNotebookHint.broadcastNotebookChanged(notebookId: nb.id)
-                    }
-                    try? FileManager.default.removeItem(at: url)
+            process(url, consumeNotebooks: CloudKitContainerState.status == .privateDatabase)
+        }
+    }
+
+    /// A file from a nearby device while there is no iCloud folder to put it
+    /// in. It came over the local network, so iCloud must not be needed.
+    func importWithoutICloud(_ url: URL) {
+        recordEvent(filename: url.lastPathComponent, kind: .detected)
+        process(url, consumeNotebooks: true)
+    }
+
+    private func process(_ url: URL, consumeNotebooks: Bool) {
+        // Dispatch by extension and filename prefix.
+        switch url.pathExtension.lowercased() {
+        case "inkbook":
+            recordEvent(filename: url.lastPathComponent, kind: .imported)
+            // Consume the file only when this device passes the
+            // notebook on through iCloud. With database sync off it
+            // must stay for the user's other devices.
+            CeciliasNotesImporter.shared.importFile(
+                at: url,
+                consume: consumeNotebooks
+            )
+        case NotebookArchive.fileExtension:
+            // Full-fidelity notebook received (multipeer send or a
+            // .ceciliabook dropped into the Inbox). Import as a
+            // fresh editable copy with all elements + media —
+            // decode runs off-main (`importArchiveAsync`); only
+            // the SwiftData reconstruct touches the main actor.
+            recordEvent(filename: url.lastPathComponent, kind: .imported)
+            Task { @MainActor in
+                if let nb = await NotebookArchiveIO.importArchive(from: url) {
+                    MultipeerNotebookHint.broadcastNotebookChanged(notebookId: nb.id)
                 }
-            case "json" where url.lastPathComponent.hasPrefix("quiz_generation_response"):
-                recordEvent(filename: url.lastPathComponent, kind: .imported)
-                QuizMCPImporter.shared.importResponse(at: url)
-            case "json" where url.lastPathComponent.hasPrefix("delete_notebook_request_"):
-                recordEvent(filename: url.lastPathComponent, kind: .imported)
-                handleDeleteRequest(at: url)
-            default:
-                recordEvent(filename: url.lastPathComponent, kind: .unknownExtension)
-                continue
+                try? FileManager.default.removeItem(at: url)
             }
+        case "json" where url.lastPathComponent.hasPrefix("quiz_generation_response"):
+            recordEvent(filename: url.lastPathComponent, kind: .imported)
+            QuizMCPImporter.shared.importResponse(at: url)
+        case "json" where url.lastPathComponent.hasPrefix("delete_notebook_request_"):
+            recordEvent(filename: url.lastPathComponent, kind: .imported)
+            handleDeleteRequest(at: url)
+        default:
+            recordEvent(filename: url.lastPathComponent, kind: .unknownExtension)
         }
     }
 

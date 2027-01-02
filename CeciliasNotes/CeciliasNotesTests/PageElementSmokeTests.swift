@@ -69,7 +69,7 @@ final class PageElementSmokeTests: XCTestCase {
         let imageDescriptor = FetchDescriptor<ImageContent>()
         XCTAssertEqual(try ctx.fetch(imageDescriptor).count, 1)
 
-        ctx.delete(element)
+        ctx.deleteElement(element)
         try ctx.save()
 
         XCTAssertEqual(try ctx.fetch(imageDescriptor).count, 0,

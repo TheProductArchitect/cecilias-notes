@@ -452,7 +452,7 @@ final class CeciliasNotesImporter {
                 predicate: #Predicate { $0.pageId == pageId }
             )
             for element in (try? context.fetch(elementDescriptor)) ?? [] {
-                context.delete(element)
+                context.deleteElement(element)
             }
             for block in page.textBlocks ?? [] {
                 context.delete(block)

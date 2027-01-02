@@ -126,8 +126,13 @@ final class ShareInboxWatcher {
                             object: nil,
                             userInfo: [CeciliasNotesIntentKeys.notebookId: nb.id]
                         )
+                        self.consume(file)
+                        return
                     }
+                    // Keep the file if the device is full: it can work later.
+                    guard NotebookArchiveIO.canRead(file) == false else { return }
                     self.consume(file)
+                    NotificationCenter.default.post(name: .shareInboxProblem, object: DeepLinkRouter.unreadableNotebook)
                 }
             default:
                 // Unknown payload — leave it alone so we don't
@@ -165,5 +170,7 @@ final class ShareInboxWatcher {
 extension Notification.Name {
     static let shareInboxPDFArrived = Notification.Name("ShareInbox.pdfArrived")
     static let shareInboxImageArrived = Notification.Name("ShareInbox.imageArrived")
+    /// `object` is the sentence to show.
+    static let shareInboxProblem = Notification.Name("ShareInbox.problem")
     static let shareInboxCaptureArrived = Notification.Name("ShareInbox.captureArrived")
 }

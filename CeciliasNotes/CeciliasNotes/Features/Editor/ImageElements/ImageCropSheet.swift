@@ -211,7 +211,7 @@ struct ImageCropSheet: View {
     private func loadSource() async {
         if let inline = content.imageData, !inline.isEmpty {
             let loaded: UIImage? = await Task.detached(priority: .userInitiated) {
-                UIImage(data: inline)
+                SizedImage.load(inline, maxPixels: SizedImage.page)
             }.value
             await MainActor.run {
                 self.sourceImage = loaded
@@ -236,7 +236,7 @@ struct ImageCropSheet: View {
     private func loadFromFile(_ url: URL) async {
         let path = url.path
         let loaded: UIImage? = await Task.detached(priority: .userInitiated) {
-            UIImage(contentsOfFile: path)
+            SizedImage.load(path: path, maxPixels: SizedImage.page)
         }.value
         await MainActor.run {
             self.sourceImage = loaded

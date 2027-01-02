@@ -135,7 +135,7 @@ enum PDFDerivedExport {
         _ index: Int, of source: Handoff<PDFDocument>
     ) async -> Handoff<PDFPage>? {
         await Task.detached(priority: .userInitiated) {
-            guard index < source.value.pageCount,
+            guard (0..<source.value.pageCount).contains(index),
                   let original = source.value.page(at: index),
                   // `dataRepresentation` returns the single page as its
                   // own PDF; round-trip it through `PDFDocument` to
@@ -372,7 +372,7 @@ enum PDFDerivedExport {
             // match the editor's rendering.
             let bytes = content.imageData
                 ?? (try? Data(contentsOf: content.fileURL))
-            guard let bytes, let raw = UIImage(data: bytes) else { continue }
+            guard let bytes, let raw = SizedImage.load(bytes, maxPixels: SizedImage.stored) else { continue }
             let image = ImageDataView.applyCrop(
                 to: raw,
                 x: content.cropOriginX, y: content.cropOriginY,

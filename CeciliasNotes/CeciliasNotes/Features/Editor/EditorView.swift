@@ -138,6 +138,7 @@ struct EditorView: View {
                             // — i.e. the tap genuinely landed on empty
                             // space.
                             let state = LassoSelectionState.shared
+                            guard !state.wasJustSelected else { return }
                             let version = state.selectionVersion
                             DispatchQueue.main.async {
                                 if state.hasSelection,
@@ -192,6 +193,8 @@ struct EditorView: View {
                                 #selector(UIResponder.resignFirstResponder),
                                 to: nil, from: nil, for: nil
                             )
+                            // Never outlive the tap: this layer covers the page.
+                            viewModel.keyboardVisibleHeight = 0
                         }
                         .zIndex(49)
                 }
@@ -227,6 +230,8 @@ struct EditorView: View {
                     VStack {
                         Spacer()
                         PageStripView(viewModel: viewModel)
+                            // The strip has a fixed height; larger numbers were cut off.
+                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     .ignoresSafeArea()
@@ -336,6 +341,14 @@ struct EditorView: View {
                         Spacer()
                     }
                     .frame(width: proxy.size.width, alignment: .leading)
+                    // Beside a camera cutout the page is narrower than the
+                    // screen; the colour goes all the way.
+                    .background(alignment: .top) {
+                        viewModel.notebook.coverTone.background
+                            .frame(width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
+                                   height: proxy.safeAreaInsets.top + 56)
+                            .offset(x: (proxy.safeAreaInsets.trailing - proxy.safeAreaInsets.leading) / 2)
+                    }
                     .ignoresSafeArea(edges: .top)
                     .opacity(viewModel.isFocusMode ? 0 : 1)
                     .allowsHitTesting(!viewModel.isFocusMode)
@@ -1179,13 +1192,14 @@ struct EditorView: View {
               let frame    = userInfo[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
               let duration = userInfo[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double,
               let curve    = userInfo[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt,
+              let height = Optional(KeyboardObserver.coveredHeight(frame)),
               // UIKit re-posts the same frame; publish changes only
               // (see KeyboardObserver.apply).
-              viewModel.keyboardVisibleHeight != frame.height
+              viewModel.keyboardVisibleHeight != height
         else { return }
         let options = UIView.AnimationOptions(rawValue: curve << 16)
         UIView.animate(withDuration: duration, delay: 0, options: options) {
-            viewModel.keyboardVisibleHeight = frame.height
+            viewModel.keyboardVisibleHeight = height
         }
     }
 }

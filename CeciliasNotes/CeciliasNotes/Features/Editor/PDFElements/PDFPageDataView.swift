@@ -121,26 +121,9 @@ struct PDFPageDataView: View {
 
         let rendered: UIImage? = await Task.detached(priority: .userInitiated) {
             guard let document = PDFDocument(url: url),
-                  pageIndex < document.pageCount,
+                  (0..<document.pageCount).contains(pageIndex),
                   let page = document.page(at: pageIndex) else { return nil }
-            let bounds = page.bounds(for: .mediaBox)
-            // 2× scale matches the export pipeline's heuristic for
-            // looks-crisp-on-Retina; cheap to render once into a
-            // bitmap and reuse for the lifetime of the view.
-            let scale: CGFloat = 2.0
-            let pixelSize = CGSize(
-                width: bounds.width * scale,
-                height: bounds.height * scale
-            )
-            let renderer = UIGraphicsImageRenderer(size: pixelSize)
-            return renderer.image { ctx in
-                UIColor.white.setFill()
-                ctx.fill(CGRect(origin: .zero, size: pixelSize))
-                let cgCtx = ctx.cgContext
-                cgCtx.translateBy(x: 0, y: pixelSize.height)
-                cgCtx.scaleBy(x: scale, y: -scale)
-                page.draw(with: .mediaBox, to: cgCtx)
-            }
+            return PDFPageImage.render(page)
         }.value
 
         await MainActor.run {

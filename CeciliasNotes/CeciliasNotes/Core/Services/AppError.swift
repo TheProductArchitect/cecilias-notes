@@ -21,8 +21,13 @@ enum AppError: LocalizedError, Equatable {
     /// (e.g. "rename notebook", "delete page") used in the message.
     case storageFailed(action: String, underlying: Error)
 
+    /// A file from outside could not be used. `message` is shown as it is.
+    case unusableFile(message: String)
+
     var errorDescription: String? {
         switch self {
+        case .unusableFile(let message):
+            return message
         case .printFailed(let err):
             return "Couldn't prepare the document for printing. \(human(err))"
         case .storageFailed(let action, let err):
@@ -38,7 +43,12 @@ enum AppError: LocalizedError, Equatable {
     /// human-readable, action-oriented sentence.
     static func humanize(_ error: Error) -> String {
         let ns = error as NSError
+        let full = "Your device is out of storage. Free up space and try again."
+        if (error as? StorageProblem) == .full { return full }
         switch ns.domain {
+        case "NSSQLiteErrorDomain" where ns.code == 13: // SQLITE_FULL
+            return full
+
         case NSURLErrorDomain:
             switch ns.code {
             case NSURLErrorNotConnectedToInternet:
@@ -58,7 +68,7 @@ enum AppError: LocalizedError, Equatable {
             case NSFileNoSuchFileError, NSFileReadNoSuchFileError:
                 return "We couldn't find that file. It may have been moved or deleted."
             case NSFileWriteOutOfSpaceError:
-                return "Your device is out of storage. Free up space and try again."
+                return full
             case NSFileWriteNoPermissionError, NSFileReadNoPermissionError:
                 return "Permission was denied for that file."
             case NSUserCancelledError:
@@ -95,6 +105,7 @@ enum AppError: LocalizedError, Equatable {
         switch (lhs, rhs) {
         case (.printFailed, .printFailed):   return true
         case (.storageFailed(let a, _), .storageFailed(let b, _)): return a == b
+        case (.unusableFile(let a), .unusableFile(let b)): return a == b
         default: return false
         }
     }

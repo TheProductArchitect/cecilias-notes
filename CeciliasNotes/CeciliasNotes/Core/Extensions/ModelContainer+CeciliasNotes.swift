@@ -127,10 +127,7 @@ extension ModelContainer {
         // migration: adds `PageElement` and 7 polymorphic content
         // entities alongside the existing V5 entities. The V5
         // entities stay in the V6 model list so the existing
-        // rendering paths keep working through Steps 2-9. The V5
-        // SwiftData store is wiped on first launch under V6 by the
-        // `runV6WipeIfNeeded` gate in `CeciliasNotesAppDelegate` —
-        // no migration plan, single-tester start-clean. See
+        // rendering paths keep working through Steps 2-9. See
         // `CeciliasNotesSchemas.swift` for the duplicate-checksum
         // trap that forces single-version operation.
         let schema = Schema(versionedSchema: CeciliasNotesSchemaV6.self)
@@ -194,7 +191,13 @@ extension ModelContainer {
             UserDefaults.standard.set(autoFallback ? 0 : dirtyStreak + 1, forKey: dirtyCountKey)
         }
 
-        if isUITesting || disabledByUser || autoFallback {
+        // Signed out of iCloud: open the same notes without it. Apple's sync
+        // erases the local copy at the next launch after signing out, along
+        // with anything it had not uploaded yet.
+        let signedOut = FileManager.default.ubiquityIdentityToken == nil
+        if !isUITesting, !signedOut { StoreRecovery.keepCopyIfAccountChanged(storeURL) }
+
+        if isUITesting || disabledByUser || autoFallback || signedOut {
             #if DEBUG
             if disabledByUser {
                 dlog("[ModelContainer] SwiftData CloudKit sync DISABLED by user preference — opening with cloudKitDatabase: .none")
@@ -209,15 +212,7 @@ extension ModelContainer {
             CloudKitContainerState.status = (isUITesting || disabledByUser)
                 ? .localOnlyIntentional
                 : .localOnlyFallback
-            let localConfig = ModelConfiguration(
-                schema: schema,
-                url: storeURL,
-                cloudKitDatabase: .none
-            )
-            return try ModelContainer(
-                for: schema,
-                configurations: localConfig
-            )
+            return try StoreRecovery.open(storeURL, schema: schema)
         }
 
         // First attempt: CloudKit private database. The container
@@ -268,45 +263,7 @@ extension ModelContainer {
             dlog("[ModelContainer] CloudKit init failed, falling back to local: \(error)")
             dlog("[CloudKit] *** SYNC DISABLED *** container ran on local-only path; verify (1) iCloud + CloudKit capabilities in app target, (2) iCloud container 'iCloud.app.ceciliasnotes' exists in Apple Dev portal, (3) user signed into iCloud on device, (4) Cecilia's Notes toggle ON in Settings → Apple ID → iCloud")
             #endif
-            let localConfig = ModelConfiguration(
-                schema: schema,
-                url: storeURL,
-                cloudKitDatabase: .none
-            )
-            do {
-                return try ModelContainer(
-                    for: schema,
-                    configurations: localConfig
-                )
-            } catch {
-                // Both CloudKit and local opens failed. The
-                // overwhelmingly likely cause on a development
-                // device is a schema mismatch — the on-disk store
-                // was created against an older Swift model layout
-                // (this project added bidirectional relationships
-                // + optional to-many during the CloudKit-compat
-                // rewrite). This is a fresh-start project with no
-                // migration plan, so we delete the store and
-                // retry. Any genuine corruption is also recovered
-                // by this path — the user gets a clean start.
-                #if DEBUG
-                dlog("[ModelContainer] Local init failed (schema mismatch?), wiping store and retrying: \(error)")
-                #endif
-                try? FileManager.default.removeItem(at: storeURL)
-                // SQLite ships with sidecar journal/WAL files that
-                // can also be wedged if the main file is gone but
-                // they aren't — sweep them too so the next open
-                // sees a pristine directory.
-                for suffix in ["-shm", "-wal", "-journal"] {
-                    try? FileManager.default.removeItem(
-                        at: URL(fileURLWithPath: storeURL.path + suffix)
-                    )
-                }
-                return try ModelContainer(
-                    for: schema,
-                    configurations: localConfig
-                )
-            }
+            return try StoreRecovery.open(storeURL, schema: schema)
         }
     }
 
@@ -321,5 +278,18 @@ extension ModelContainer {
             cloudKitDatabase: .none
         )
         return try ModelContainer(for: schema, configurations: config)
+    }
+}
+
+extension ModelContext {
+    /// Deletes an element and what it holds. The cascade rule alone leaves
+    /// the content row (image data, text, ink) behind on iOS 17.
+    func deleteElement(_ element: PageElement) {
+        let held: [(any PersistentModel)?] = [
+            element.strokeContent, element.imageContent, element.audioContent, element.textContent,
+            element.stickyNoteContent, element.pdfPageContent, element.shapeContent, element.highlightContent,
+        ]
+        for case let content? in held { delete(content) }
+        delete(element)
     }
 }

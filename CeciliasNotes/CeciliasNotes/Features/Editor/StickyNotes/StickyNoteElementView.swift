@@ -324,6 +324,7 @@ struct StickyNoteElementView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("trash.circle.fill")
     }
 
     private var cardColor: Color {

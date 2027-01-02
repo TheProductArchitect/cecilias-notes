@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import PencilKit
+import SQLite3
 import SwiftData
 #if canImport(UIKit)
 import UIKit
@@ -119,31 +120,33 @@ final class StorageService: ObservableObject {
     /// Convenience init used by the singleton and CeciliasNotesApp. Container failure is
     /// genuinely terminal (no DB → no app), so we surface a precondition with a
     /// clear message rather than a bare `try!`.
+    private(set) static var launchProblem: StorageProblem?
+
     private convenience init() {
-        do {
-            let c = try ModelContainer.ceciliasNotesContainer()
-            self.init(container: c)
-            // Duplicate purge must finish before `LibraryViewModel.init`
-            // → `refresh()` — lists use `dedupedById` as belt-and-
-            // suspenders, but Dictionary(uniqueKeysWithValues:) in
-            // mutation paths still traps on duplicate keys.
-            purgeDuplicateRows()
-            Self.launchHygieneCompletedAt = Date()
-            // Full-table soft-delete reconcile is deferred so a large
-            // library cannot block the first interactive frame after
-            // relaunch. Foreground sweeps skip reconcile for 60s
-            // after `launchHygieneCompletedAt`.
-            Task { @MainActor in
-                reconcileSoftDeleteFlags()
-            }
-        } catch {
-            // Safe: SwiftData container init only fails when the on-disk SQLite
-            // file is corrupt or Application Support is unwritable — unrecoverable
-            // at startup. A descriptive crash is more useful than a zombie app.
-            preconditionFailure( // Safe: terminal startup failure
-                "Failed to open the CeciliasNotes SwiftData container: \(error). "
-              + "This is unrecoverable; the app cannot start without on-disk storage."
-            )
+        let opened = Result { try ModelContainer.ceciliasNotesContainer() }
+        switch opened {
+        case .success(let container):
+            self.init(container: container)
+        case .failure(let error):
+            // The library stays untouched on disk. The app shows
+            // `StorageProblemView` over this empty stand-in.
+            Self.launchProblem = error as? StorageProblem ?? .unavailable
+            do { self.init(container: try ModelContainer.ceciliasNotesTestContainer()) }
+            catch { preconditionFailure("No in-memory store: \(error)") }
+            return
+        }
+        // Duplicate purge must finish before `LibraryViewModel.init`
+        // → `refresh()` — lists use `dedupedById` as belt-and-
+        // suspenders, but Dictionary(uniqueKeysWithValues:) in
+        // mutation paths still traps on duplicate keys.
+        purgeDuplicateRows()
+        Self.launchHygieneCompletedAt = Date()
+        // Full-table soft-delete reconcile is deferred so a large
+        // library cannot block the first interactive frame after
+        // relaunch. Foreground sweeps skip reconcile for 60s
+        // after `launchHygieneCompletedAt`.
+        Task { @MainActor in
+            reconcileSoftDeleteFlags()
         }
     }
 
@@ -267,6 +270,7 @@ final class StorageService: ObservableObject {
     /// touching main-actor state. Returns the number of rows deleted;
     /// the caller owns `save()` and any refresh notifications.
     nonisolated static func runDuplicatePurge(in ctx: ModelContext) -> Int {
+        guard mayHaveDuplicates(in: ctx) else { return 0 }
         var purged = 0
         purged += purgeDuplicates(
             type: Notebook.self, in: ctx,
@@ -294,6 +298,24 @@ final class StorageService: ObservableObject {
             isTombstone: { $0.isDeleted || $0.deletedAt != nil }
         )
         return purged
+    }
+
+    /// Asks the database itself, which takes milliseconds. Reading every row
+    /// through SwiftData to find out held up launch for 8 s on iOS 17 with
+    /// 6,000 pages. Any doubt counts as yes.
+    nonisolated private static func mayHaveDuplicates(in ctx: ModelContext) -> Bool {
+        guard ctx.container.configurations.count == 1,
+              let store = ctx.container.configurations.first, !store.isStoredInMemoryOnly else { return true }
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(store.url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return true }
+        for table in ["ZNOTEBOOK", "ZPAGE", "ZPAGEELEMENT", "ZSUBJECT", "ZFOLDER"] {
+            var query: OpaquePointer?
+            defer { sqlite3_finalize(query) }
+            guard sqlite3_prepare_v2(db, "SELECT COUNT(ZID) - COUNT(DISTINCT ZID) FROM \(table)", -1, &query, nil) == SQLITE_OK,
+                  sqlite3_step(query) == SQLITE_ROW, sqlite3_column_int64(query, 0) == 0 else { return true }
+        }
+        return false
     }
 
     /// The element overlays fetch manually (not `@Query`), so a purge
@@ -925,6 +947,8 @@ extension StorageService {
         pageSize: PageSize,
         template: PageTemplate
     ) throws -> Notebook {
+        // E.g. from Siri: don't lose it in the stand-in library.
+        if let problem = Self.launchProblem { throw problem }
         guard title.count <= 80 else { throw CeciliasNotesStorageError.fileSizeLimitExceeded }
 
         // Every notebook must live in a subject — nil callers fall
@@ -1049,6 +1073,19 @@ extension StorageService {
     /// the app, but a deleted notebook drops out of the list because
     /// the SwiftData fetch ignores its id.
     func fetchRecentNotebooks(limit: Int) -> [Notebook] {
+        let opened = fetchOpenedNotebooks(limit: limit)
+        guard opened.isEmpty else { return opened }
+        // Nothing opened on this device yet, e.g. a new iPad that just
+        // synced: show what changed last, not an empty library.
+        var latest = FetchDescriptor<Notebook>(
+            predicate: #Predicate { !$0.isDeleted && $0.deletedAt == nil },
+            sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
+        )
+        latest.fetchLimit = limit
+        return (try? context.fetch(latest)) ?? []
+    }
+
+    private func fetchOpenedNotebooks(limit: Int) -> [Notebook] {
         let recentIds = RecentNotebooksTracker.recentIdsNewestFirst()
         guard !recentIds.isEmpty else { return [] }
 
@@ -1538,6 +1575,9 @@ extension StorageService {
             }
         }
 
+        // Link each element to its content from the element's side only:
+        // SwiftData on iOS 17 crashes if both sides are set before insert.
+
         // PDF pages clone FIRST so highlights can re-link to the
         // fresh PDFPageContent ids (2026-07-17 audit: pdfPage and
         // highlight were skipped entirely — duplicating a
@@ -1566,7 +1606,6 @@ extension StorageService {
                     content.previewImageFilename = newName
                 }
             }
-            content.element = element
             element.pdfPageContent = content
             context.insert(element)
             pdfPageContentIdMap[sc.id] = content.id
@@ -1589,7 +1628,6 @@ extension StorageService {
                     colorVariant: sc.colorVariant
                 )
                 content.capturedText = sc.capturedText
-                content.element = element
                 element.highlightContent = content
                 context.insert(element)
             case .text:
@@ -1602,14 +1640,12 @@ extension StorageService {
                     anchorAudioId: sc.anchorAudioId.map { audioIdMap[$0] ?? $0 },
                     attributedTextData: sc.attributedTextData
                 )
-                content.element = element
                 element.textContent = content
                 context.insert(element)
             case .stickyNote:
                 guard let sc = source.stickyNoteContent else { continue }
                 let element = cloneScaffold(of: source, destination: destination, notebookId: notebookId)
                 let content = StickyNoteContent(text: sc.text, colorVariant: sc.colorVariant)
-                content.element = element
                 element.stickyNoteContent = content
                 context.insert(element)
             case .shape:
@@ -1628,7 +1664,6 @@ extension StorageService {
                 content.fillOpacity = sc.fillOpacity
                 content.containedText = sc.containedText
                 content.containedTextStyle = sc.containedTextStyle
-                content.element = element
                 element.shapeContent = content
                 context.insert(element)
             case .image:
@@ -1650,7 +1685,6 @@ extension StorageService {
                 content.cropOriginY = sc.cropOriginY
                 content.cropWidth = sc.cropWidth
                 content.cropHeight = sc.cropHeight
-                content.element = element
                 element.imageContent = content
                 context.insert(element)
                 if let data = sc.imageData {
@@ -1675,7 +1709,6 @@ extension StorageService {
                     timingMapData: sc.timingMapData,
                     audioData: sc.audioData
                 )
-                content.element = element
                 element.audioContent = content
                 context.insert(element)
                 let src = sc.resolvedFileURL() ?? sc.fileURL
@@ -2354,7 +2387,7 @@ extension StorageService {
             default:
                 break
             }
-            context.delete(element)
+            context.deleteElement(element)
         }
 
         try context.save()
@@ -2426,7 +2459,7 @@ extension StorageService {
             default:
                 break
             }
-            context.delete(element)
+            context.deleteElement(element)
         }
 
         try context.save()
@@ -2533,7 +2566,7 @@ extension StorageService {
             default:
                 break
             }
-            context.delete(element)
+            context.deleteElement(element)
         }
         do {
             try context.save()

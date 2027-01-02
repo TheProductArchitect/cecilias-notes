@@ -981,7 +981,7 @@ final class ExportService {
     /// had the identical disk-only + uncropped gaps.
     private func exportImage(for content: ImageContent) -> UIImage? {
         let bytes = content.imageData ?? (try? Data(contentsOf: content.fileURL))
-        guard let bytes, let raw = UIImage(data: bytes) else { return nil }
+        guard let bytes, let raw = SizedImage.load(bytes, maxPixels: SizedImage.stored) else { return nil }
         return ImageDataView.applyCrop(
             to: raw,
             x: content.cropOriginX, y: content.cropOriginY,

@@ -22,6 +22,22 @@ final class QuizEligibilityTests: XCTestCase {
         try await super.tearDown()
     }
 
+    /// Asking the Mac goes through iCloud. Without it the quiz must still
+    /// finish, made here or with an explanation, and never spin forever.
+    func test_macQuiz_withoutICloud_finishes() async throws {
+        try XCTSkipIf(FileManager.default.ubiquityIdentityToken != nil, "signed in to iCloud")
+        let key = "ceciliasnotes.mcp.everConnected", before = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        UserDefaults.standard.set(true, forKey: key)
+        let service = QuizGenerationService.shared
+        let quiz = service.createQuiz(title: "Mac", scope: QuizScope(type: .custom), format: .mixed,
+                                      requestedTier: .mcp, questionCount: 3, autoUpdate: false)
+        XCTAssertEqual(quiz.generationTier, .mcp)
+        for _ in 0..<200 where service.generatingQuizIDs.contains(quiz.id) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(service.generatingQuizIDs.contains(quiz.id), "still spinning")
+        XCTAssertNotNil(QuizDiagnosticStore.diagnostic(for: quiz.id), "no explanation")
+    }
+
     /// A notebook with at least one typed text element shows up as
     /// eligible — contentUnitCount > 0.
     func test_notebookWithTypedText_isEligible() throws {

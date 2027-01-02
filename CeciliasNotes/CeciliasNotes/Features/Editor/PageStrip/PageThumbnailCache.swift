@@ -340,7 +340,7 @@ final class PageThumbnailCache {
                 // about the page).
                 let bytes = content.imageData
                     ?? (try? Data(contentsOf: content.fileURL))
-                guard let bytes, let raw = UIImage(data: bytes) else { continue }
+                guard let bytes, let raw = SizedImage.load(bytes, maxPixels: SizedImage.thumbnail, cropped: (content.cropWidth, content.cropHeight)) else { continue }
                 let image = ImageDataView.applyCrop(
                     to: raw,
                     x: content.cropOriginX, y: content.cropOriginY,
@@ -492,7 +492,7 @@ final class PageThumbnailCache {
                 // PDF page background if this page is PDF-backed.
                 if let pdfBacking,
                    let doc  = PDFDocument(url: pdfBacking.url),
-                   pdfBacking.index < doc.pageCount,
+                   (0..<doc.pageCount).contains(pdfBacking.index),
                    let page = doc.page(at: pdfBacking.index) {
                     drawPDFPage(page, in: ctx.cgContext, target: CGRect(origin: .zero, size: targetSize))
                 }

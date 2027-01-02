@@ -215,7 +215,8 @@ enum MediaStorage {
                     return nil
                 }
             }
-            guard let document = PDFDocument(url: url(forPDF: id)) else { return nil }
+            guard var document = PDFDocument(url: url(forPDF: id)) else { return nil }
+            if let straight = upright(document, at: url(forPDF: id)) { document = straight }
             return (hash, id, Handoff(document))
         }.value
         guard let stored else { return nil }
@@ -225,6 +226,33 @@ enum MediaStorage {
             savePDFHashIndex(index)
         }
         return (stored.id, stored.document.value)
+    }
+
+    /// Scans are often stored sideways with a note to turn them, and some
+    /// pages don't start at 0,0. Everything here (drawing, highlights, export)
+    /// expects neither, so such a file is rewritten once, text included.
+    /// Nil when nothing needed doing.
+    nonisolated private static func upright(_ document: PDFDocument, at url: URL) -> PDFDocument? {
+        let pages = (0..<document.pageCount).compactMap { document.page(at: $0) }
+        guard !document.isLocked, pages.count == document.pageCount,
+              pages.contains(where: { $0.rotation % 360 != 0 || $0.bounds(for: .mediaBox).origin != .zero }) else { return nil }
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".tmp")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard let context = CGContext(temporary as CFURL, mediaBox: nil, nil) else { return nil }
+        for page in pages {
+            autoreleasepool {
+                let box = page.bounds(for: .mediaBox).size
+                let turned = page.rotation % 180 != 0
+                var sheet = CGRect(x: 0, y: 0, width: turned ? box.height : box.width, height: turned ? box.width : box.height)
+                context.beginPage(mediaBox: &sheet)
+                page.draw(with: .mediaBox, to: context)
+                context.endPage()
+            }
+        }
+        context.closePDF()
+        guard let result = PDFDocument(url: temporary), result.pageCount == pages.count,
+              (try? FileManager.default.replaceItemAt(url, withItemAt: temporary)) != nil else { return nil }
+        return PDFDocument(url: url) ?? result
     }
 
     /// SHA-256 hex digest of `data`. Used to key `pdfHashIndex`.

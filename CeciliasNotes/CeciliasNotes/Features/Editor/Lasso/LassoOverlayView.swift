@@ -574,6 +574,7 @@ struct LassoOverlayView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("trash.circle.fill")
                 .position(x: badgeX, y: badgeY)
             }
 

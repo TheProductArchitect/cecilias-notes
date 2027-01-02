@@ -223,6 +223,11 @@ enum NotebookArchiveIO {
         return archive
     }
 
+    /// False when the file is damaged or isn't a notebook at all.
+    static func canRead(_ url: URL) -> Bool {
+        (try? Data(contentsOf: url)).flatMap(decodeArchive) != nil
+    }
+
     /// Base64→Data for every media / PDF entry, run OFF the main
     /// actor. `reconstruct` used to decode these inline per element —
     /// on the main thread — which, together with the per-page model
@@ -376,7 +381,7 @@ enum NotebookArchiveIO {
             let orphanEls = (try? context.fetch(
                 FetchDescriptor<PageElement>(predicate: #Predicate { $0.notebookId == nbId })
             )) ?? []
-            for e in orphanEls { context.delete(e) }
+            for e in orphanEls { context.deleteElement(e) }
             try? context.save()
             return nil
         }
@@ -399,10 +404,10 @@ enum NotebookArchiveIO {
         guard let kind = ElementKind(rawValue: ae.kind) else { return }
         let element = PageElement(
             pageId: page.id, notebookId: notebook.id, kind: kind,
-            normalizedX: ae.x, normalizedY: ae.y,
-            normalizedWidth: ae.w, normalizedHeight: ae.h,
-            rotation: ae.rotation, zIndex: ae.zIndex,
-            opacity: ae.opacity, isLocked: ae.isLocked
+            normalizedX: ae.x.kept(in: -1...2), normalizedY: ae.y.kept(in: -1...2),
+            normalizedWidth: ae.w.kept(in: 0...3), normalizedHeight: ae.h.kept(in: 0...3),
+            rotation: abs(ae.rotation) < 1000 ? ae.rotation : 0, zIndex: ae.zIndex.kept(in: -1_000_000...1_000_000),
+            opacity: ae.opacity.kept(in: 0...1), isLocked: ae.isLocked
         )
 
         switch kind {
@@ -424,12 +429,14 @@ enum NotebookArchiveIO {
                 id: newId,
                 filename: "\(newId.uuidString).\(fileFormat)",
                 fileFormat: fileFormat,
-                originalPixelWidth: i.originalPixelWidth,
-                originalPixelHeight: i.originalPixelHeight,
+                originalPixelWidth: i.originalPixelWidth.kept(in: 0...100_000),
+                originalPixelHeight: i.originalPixelHeight.kept(in: 0...100_000),
                 imageData: bytes
             )
-            c.cropOriginX = i.cropOriginX; c.cropOriginY = i.cropOriginY
-            c.cropWidth = i.cropWidth; c.cropHeight = i.cropHeight
+            if let x = i.cropOriginX, let y = i.cropOriginY, let w = i.cropWidth, let h = i.cropHeight,
+               (0...1).contains(x), (0...1).contains(y), w > 0, w <= 1, h > 0, h <= 1 {
+                c.cropOriginX = x; c.cropOriginY = y; c.cropWidth = w; c.cropHeight = h
+            }
             element.imageContent = c
             if let bytes {
                 let dst = MediaStorage.url(for: .images, id: newId, fileExtension: fileFormat)
@@ -442,7 +449,7 @@ enum NotebookArchiveIO {
             let c = AudioContent(
                 id: newId,
                 filename: "\(newId.uuidString).m4a",
-                durationSeconds: a.durationSeconds,
+                durationSeconds: a.durationSeconds.kept(in: 0...999_999),
                 transcript: a.transcript,
                 audioData: bytes
             )
@@ -456,7 +463,7 @@ enum NotebookArchiveIO {
             guard let s = ae.stroke, let blob = Data(base64Encoded: s.strokeData) else { return }
             let c = StrokeContent(
                 strokeData: blob, toolKind: s.toolKind,
-                colorHex: s.colorHex, widthBase: s.widthBase, opacity: s.opacity
+                colorHex: s.colorHex, widthBase: s.widthBase.kept(in: 0...500), opacity: s.opacity.kept(in: 0...1)
             )
             element.strokeContent = c
         case .stickyNote:
@@ -466,10 +473,10 @@ enum NotebookArchiveIO {
             guard let s = ae.shape else { return }
             let c = ShapeContent(
                 shapeKind: ShapeKind(rawValue: s.shapeKind) ?? .rectangle,
-                strokeColorHex: s.strokeColorHex, strokeWidth: s.strokeWidth,
+                strokeColorHex: s.strokeColorHex, strokeWidth: s.strokeWidth.kept(in: 0...100),
                 strokeStyle: ShapeStrokeStyle(rawValue: s.strokeStyle) ?? .solid
             )
-            c.fillColorHex = s.fillColorHex; c.fillOpacity = s.fillOpacity
+            c.fillColorHex = s.fillColorHex; c.fillOpacity = s.fillOpacity.kept(in: 0...1)
             c.containedText = s.containedText; c.containedTextStyle = s.containedTextStyle
             element.shapeContent = c
         case .pdfPage:
@@ -484,9 +491,9 @@ enum NotebookArchiveIO {
             }()
             let c = PDFPageContent(
                 pdfDocumentId: newDocId,
-                pageIndex: p.pageIndex,
-                originalPageWidth: p.originalPageWidth,
-                originalPageHeight: p.originalPageHeight
+                pageIndex: p.pageIndex.kept(in: 0...1_000_000),
+                originalPageWidth: p.originalPageWidth.kept(in: 0...100_000),
+                originalPageHeight: p.originalPageHeight.kept(in: 0...100_000)
             )
             c.extractedText = p.extractedText
             element.pdfPageContent = c
@@ -536,4 +543,10 @@ enum NotebookArchiveIO {
             n += 1
         }
     }
+}
+
+/// Archives arrive from other people and apps. A number far outside what the
+/// app itself writes can stop it while drawing.
+nonisolated private extension Comparable {
+    func kept(in range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
 }

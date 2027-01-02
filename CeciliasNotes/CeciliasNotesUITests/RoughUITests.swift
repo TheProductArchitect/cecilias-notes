@@ -1,0 +1,197 @@
+import XCTest
+
+/// Files and devices the app was not designed around. Run by
+/// `.verify/tools/rough.sh`, which puts each simulator's settings and the
+/// path of its share inbox in `/tmp/cn-chaos/<udid>.json`.
+@MainActor
+final class RoughUITests: XCTestCase {
+    private struct Setup: Decodable { var inbox: String; var args: [String]; var part: Int?; var parts: Int? }
+    private let app = XCUIApplication()
+    private var setup: Setup!
+    private var out = ""
+
+    override func setUpWithError() throws {
+        continueAfterFailure = true
+        let id = ProcessInfo.processInfo.environment["SIMULATOR_UDID"] ?? ""
+        guard let data = FileManager.default.contents(atPath: "/tmp/cn-chaos/\(id).json") else { throw XCTSkip("rough run only") }
+        setup = try JSONDecoder().decode(Setup.self, from: data)
+        out = "/tmp/cn-chaos/out-\(id)"
+        try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+    }
+    override func tearDown() async throws { XCUIDevice.shared.orientation = .portrait }
+
+    private func shot(_ name: String) {
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
+    }
+    private func launch(_ root: String, _ extra: [String] = []) {
+        app.launchArguments = ["-CNHermeticRoot", root, "-app.onboarding.completed", "YES",
+                               "-ceciliasnotes.resume.enabled", "NO"] + setup.args + extra
+        app.launch()
+    }
+    private func freshRoot(_ name: String) throws -> String {
+        let root = "\(out)/root-\(name)"
+        try? FileManager.default.removeItem(atPath: root)
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    /// Every file in /tmp/cn-chaos/rough, shared into the app one at a time.
+    func test_hostileFiles() throws {
+        let fm = FileManager.default, source = "/tmp/cn-chaos/rough"
+        for (i, name) in try fm.contentsOfDirectory(atPath: source).sorted().enumerated() where i % (setup.parts ?? 1) == setup.part ?? 0 {
+            try? fm.removeItem(atPath: setup.inbox)
+            try fm.createDirectory(atPath: setup.inbox, withIntermediateDirectories: true)
+            try fm.copyItem(atPath: "\(source)/\(name)", toPath: "\(setup.inbox)/\(name)")
+            launch(try freshRoot("files"), ["-CNKeepShareInbox"])
+            sleep(4)
+            shot("file-\(name)")
+            let done = app.buttons["Done"].firstMatch
+            if name.hasSuffix(".pdf"), done.exists {
+                let all = app.buttons["Select All"].firstMatch
+                if all.exists { all.tap(); usleep(500_000) }
+                shot("file-\(name)-picked")
+                if done.isEnabled { done.tap(); sleep(4); shot("file-\(name)-in") }
+            }
+            if app.state == .runningForeground { app.swipeUp(); sleep(1) }
+            let left = (try? fm.contentsOfDirectory(atPath: setup.inbox)) ?? []
+            print("CN-ROUGH \(name): \(app.state == .runningForeground ? "alive" : "DIED") left=\(left)")
+            XCTAssertEqual(app.state, .runningForeground, name)
+            app.terminate()
+        }
+        try? fm.removeItem(atPath: setup.inbox)
+    }
+
+    /// The everyday path on an unusual device.
+    func test_deviceTour() throws {
+        launch(try freshRoot("tour"))
+        let subject = app.buttons["+ new subject"].firstMatch
+        if !subject.waitForExistence(timeout: 15) { shot("no-library"); openSidebar() }
+        XCTAssertTrue(subject.waitForExistence(timeout: 5)); check("library")
+        subject.tap()
+        if app.keyboards.firstMatch.waitForExistence(timeout: 4) { app.typeText("\n") }
+        let notebook = app.buttons["+ new notebook"].firstMatch
+        XCTAssertTrue(notebook.waitForExistence(timeout: 10)); notebook.tap()
+        sleep(2); check("setup-sheet")
+        closeSheet()
+        XCTAssertTrue(app.waitForEditor(timeout: 15)); check("editor")
+        if !isPhone {
+            pick("Pen"); drag(0.3, 0.4, 0.6, 0.45); drag(0.3, 0.5, 0.6, 0.55)
+            pick("Shape"); drag(0.3, 0.6, 0.5, 0.7); pick("Cursor"); check("written")
+        }
+        for (name, side) in [("landscape", UIDeviceOrientation.landscapeLeft), ("portrait", .portrait)] {
+            XCUIDevice.shared.orientation = side; sleep(2); check("editor-" + name)
+        }
+        let strip = app.buttons["rectangle.bottomthird.inset.filled"].firstMatch
+        if strip.exists { strip.tap(); sleep(1); let add = app.buttons["add-page"].firstMatch; if add.waitForExistence(timeout: 3) { add.tap(); sleep(1) }; check("pages") }
+        let more = app.buttons["ellipsis"].firstMatch
+        if more.exists { more.tap(); sleep(1); check("menu"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)).tap(); sleep(1) }
+        XCUIDevice.shared.press(.home); sleep(1); app.activate(); XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15)); sleep(1); check("back-again")
+        let back = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Back'")).firstMatch
+        XCTAssertTrue(back.exists, "way back to the library"); if back.exists { back.tap() }
+        sleep(2); check("library-again")
+        let gear = app.buttons["gearshape"].firstMatch
+        XCTAssertTrue(gear.waitForExistence(timeout: 5)); gear.tap(); sleep(2); check("settings")
+    }
+
+    /// One tap on + adds one page, every time.
+    func test_addPageTwentyTimes() throws {
+        launch(try freshRoot("pages"))
+        XCTAssertTrue(app.buttons["+ new subject"].firstMatch.waitForExistence(timeout: 15))
+        app.buttons["+ new subject"].firstMatch.tap()
+        if app.keyboards.firstMatch.waitForExistence(timeout: 4) { app.typeText("\n") }
+        XCTAssertTrue(app.buttons["+ new notebook"].firstMatch.waitForExistence(timeout: 10)); app.buttons["+ new notebook"].firstMatch.tap()
+        sleep(2); closeSheet()
+        app.buttons["rectangle.bottomthird.inset.filled"].firstMatch.tap()
+        let add = app.buttons["add-page"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        for i in 1...20 {
+            let before = add.frame
+            add.tap(); usleep(1_200_000)
+            if i < 5 { print("CN-ROUGH add \(i): \(before.minX) -> \(add.frame.minX)"); if before.minX == add.frame.minX { shot("add-\(i)") } }
+        }
+        app.buttons["chevron.left"].firstMatch.exists ? app.buttons["chevron.left"].firstMatch.tap() : app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Back'")).firstMatch.tap()
+        sleep(2)
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] ' pages'")).firstMatch
+        print("CN-ROUGH card: \(card.exists ? card.label : "none")"); shot("card")
+        XCTAssertTrue(card.label.contains("21 pages"), card.label)
+    }
+
+    /// The first tap on + after turning the device and opening the strip.
+    func test_addPageAfterTurning() throws {
+        for round in 1...3 {
+            launch(try freshRoot("turning"))
+            XCTAssertTrue(app.buttons["+ new subject"].firstMatch.waitForExistence(timeout: 15))
+            app.buttons["+ new subject"].firstMatch.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 4) { app.typeText("\n") }
+            XCTAssertTrue(app.buttons["+ new notebook"].firstMatch.waitForExistence(timeout: 10)); app.buttons["+ new notebook"].firstMatch.tap()
+            sleep(2); closeSheet()
+            let strip = app.buttons["rectangle.bottomthird.inset.filled"].firstMatch, add = app.buttons["add-page"].firstMatch
+            for i in 1...3 {
+                XCUIDevice.shared.orientation = .landscapeLeft; usleep(1_500_000)
+                XCUIDevice.shared.orientation = .portrait; usleep(1_500_000)
+                strip.tap()
+                XCTAssertTrue(add.waitForExistence(timeout: 5))
+                var tries = 0, x = add.frame.minX
+                repeat { x = add.frame.minX; add.tap(); usleep(1_300_000); tries += 1 } while add.frame.minX == x && tries < 4
+                print("CN-ROUGH round \(round) turn \(i): \(tries) taps, + at \(add.frame)")
+                XCTAssertEqual(tries, 1)
+                strip.tap(); usleep(700_000)
+            }
+        }
+    }
+
+    /// Links to notebooks that are gone, half a link, nonsense; then a
+    /// recording with the microphone refused (`rough.sh` refuses it).
+    func test_oddLinksAndNoMicrophone() throws {
+        launch(try freshRoot("links"))
+        XCTAssertTrue(app.buttons["+ new subject"].firstMatch.waitForExistence(timeout: 15))
+        let gone = UUID().uuidString
+        for link in ["open/\(gone)", "open/", "open/%F0%9F%93%93", "notebook/\(gone)/page/\(gone)", "notebook/page/", "notebook/\(gone)/page", "nothing?a=b#c", "inbox", "", "settings", "library"] {
+            app.open(URL(string: "ceciliasnotes://" + link)!)
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), link); usleep(700_000)
+            XCTAssertEqual(app.state, .runningForeground, link)
+        }
+        shot("links")
+        let done = app.buttons["done"].firstMatch; if done.exists, done.isHittable { done.tap(); sleep(1) }
+        app.open(URL(string: "ceciliasnotes://quick-capture")!)
+        XCTAssertTrue(app.waitForEditor(timeout: 15)); sleep(1); closeSheet()
+        for choice in ["voice", "dictat"] {
+            app.buttons["mic"].firstMatch.tap(); sleep(1); shot("mic-menu")
+            let item = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", choice)).allElementsBoundByIndex.first { $0.isHittable }
+            XCTAssertNotNil(item, choice); item?.tap(); sleep(3)
+            shot("mic-" + choice)
+            let alert = app.alerts.firstMatch
+            print("CN-ROUGH mic \(choice): \(alert.exists ? alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " / ") : "no message")")
+            XCTAssertTrue(alert.exists, "says why it can't record")
+            if alert.exists { alert.buttons["OK"].firstMatch.tap(); sleep(1) }
+            if app.state != .runningForeground { app.activate(); sleep(1) }
+        }
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    private func openSidebar() { app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'sidebar'")).firstMatch.tap(); sleep(1) }
+    private func closeSheet() {
+        if app.keyboards.firstMatch.exists { app.typeText("\n"); usleep(600_000) }
+        let done = app.buttons.matching(NSPredicate(format: "label ==[c] 'done'")).allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(done, "the setup sheet can be closed"); done?.tap(); sleep(1)
+    }
+    private func pick(_ name: String) {
+        let tool = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", name, name + ", selected")).allElementsBoundByIndex.first { $0.frame.width > 1 && $0.frame.width < 100 }
+        XCTAssertNotNil(tool, name); tool?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); usleep(500_000)
+    }
+    private func drag(_ x: Double, _ y: Double, _ x2: Double, _ y2: Double) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x2, dy: y2)), withVelocity: .default, thenHoldForDuration: 0)
+    }
+    /// A picture, and any small control partly off the screen.
+    private func check(_ step: String) {
+        XCTAssertEqual(app.state, .runningForeground, step)
+        shot("tour-" + step)
+        let screen = app.frame
+        for b in app.buttons.allElementsBoundByIndex.prefix(70) {
+            let f = b.frame
+            if f.width > 1, f.width < 90, f.height < 90, screen.intersects(f.insetBy(dx: -60, dy: -60)), !screen.insetBy(dx: -2, dy: -2).contains(f) {
+                print("CN-OFF \(step): \(b.label) \(f) screen \(screen.size)")
+            }
+        }
+    }
+}

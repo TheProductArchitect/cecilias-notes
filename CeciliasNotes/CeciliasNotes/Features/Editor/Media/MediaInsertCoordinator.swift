@@ -216,6 +216,10 @@ final class MediaInsertCoordinator: ObservableObject {
             viewModel.mediaError = "Couldn't open the PDF."
             return
         }
+        guard !doc.isLocked else {
+            viewModel.mediaError = PDFPagePickerSheet.lockedMessage
+            return
+        }
         let pageCount = doc.pageCount
         guard pageCount > 0 else { return }
 
@@ -233,8 +237,8 @@ final class MediaInsertCoordinator: ObservableObject {
         // all the others (the old anchor stayed nil forever).
         var pdfAnchorPageId: UUID?
         for i in 0..<pageCount {
-            guard let pdfPage = doc.page(at: i)?.pageRef else { continue }
-            if let img = try? await ImageProcessingService.shared.rasterisePDFPage(pdfPage) {
+            guard let pdfPage = doc.page(at: i).map({ Handoff($0) }) else { continue }
+            if let img = await Task.detached(operation: { PDFPageImage.render(pdfPage.value) }).value {
                 let input: ImageInput = .uiImage(img)
                 if let processed = try? await ImageProcessingService.shared.processImage(input, mediaDir: mediaDir) {
                     // A PDF page IS a page — fill the notebook page

@@ -1,5 +1,6 @@
 import CryptoKit
 import MultipeerConnectivity
+import SwiftData
 import XCTest
 @testable import CeciliasNotes
 
@@ -78,16 +79,12 @@ final class MultipeerLoopbackTests: XCTestCase {
         return nil
     }
 
-    /// A file that cleared auth either lands in the inbox or (simulator,
-    /// no iCloud container) reports the inbox as unavailable. Anything
-    /// else means the auth gauntlet rejected it.
+    /// A file that cleared auth is received, with or without iCloud.
     private func assertFileAccepted(file: StaticString = #filePath, line: UInt = #line) async {
         await sync.lastInboxWrite?.value
         switch sync.status {
         case .received(let name, _):
             XCTAssertEqual(name, peer.displayName, file: file, line: line)
-        case .error(let msg) where msg.contains("inbox unavailable"):
-            break
         default:
             XCTFail("file was not accepted: \(sync.status)", file: file, line: line)
         }
@@ -244,6 +241,31 @@ final class MultipeerLoopbackTests: XCTestCase {
             filename: "\(UUID().uuidString).ceciliabook", body: Data("{}".utf8), key: key))
         send.handleIncoming(payload, from: peer)
         await assertFileAccepted()
+    }
+
+    /// A notebook sent over the local network arrives without iCloud
+    /// (simulators have none).
+    func test_notebookArrives_withoutICloud() async throws {
+        try XCTSkipIf(FileManager.default.ubiquityIdentityToken != nil, "signed in to iCloud")
+        pair()
+        let storage = StorageService.shared
+        let title = "Sent \(UUID().uuidString.prefix(8))"
+        let subject = Subject(name: "S", colorHex: "#000000"); storage.context.insert(subject)
+        let notebook = Notebook(title: title, subjectId: subject.id, coverColorHex: "#000000"); notebook.subject = subject
+        storage.context.insert(notebook)
+        let page = Page(notebookId: notebook.id, pageNumber: 1, pageSize: .a4, backgroundTemplate: .blank)
+        page.notebook = notebook; storage.context.insert(page)
+        try storage.context.save()
+        let exported = await NotebookArchiveIO.exportToFile(notebook)
+        let body = try Data(contentsOf: XCTUnwrap(exported))
+        func copies() -> Int { storage.fetchAllNotebooks().filter { $0.title.contains(title) }.count }
+        let before = copies()
+        let payload = try XCTUnwrap(MultipeerNotebookShare.buildFilePayload(
+            filename: "\(notebook.id).ceciliabook", body: body, key: key))
+        send.handleIncoming(payload, from: peer)
+        await assertFileAccepted()
+        for _ in 0..<50 where copies() == before { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(copies(), before + 1, "the notebook was received but never appeared")
     }
 
     func test_browser_notebookChanged_postsHint() {

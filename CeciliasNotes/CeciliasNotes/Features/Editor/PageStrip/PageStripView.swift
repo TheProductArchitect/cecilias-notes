@@ -120,7 +120,7 @@ struct PageStripView: View {
                     // thumbnails above, so the strip remains
                     // useful as a "jump to page N" affordance.
                     if DeviceCapabilities.canMutate {
-                        Button {
+                        HoldButton(seconds: 0.45) {
                             // Tap +: insert a page using the notebook's
                             // current default template — no popover.
                             // Picker only appears when the user
@@ -131,6 +131,9 @@ struct PageStripView: View {
                             // is meant to have.
                             viewModel.addPage()
                             HapticManager.shared.pageAdded()
+                        } onHold: {
+                            showAddPageTemplatePicker = true
+                            HapticManager.shared.toolSwitched()
                         } label: {
                             VStack(spacing: 4) {
                                 Image(systemName: "plus")
@@ -154,20 +157,7 @@ struct PageStripView: View {
                         // choice to `notebook.defaultTemplate` so
                         // subsequent taps on "+" pick it up.
                         //
-                        // `highPriorityGesture` instead of
-                        // `simultaneousGesture` so the long-press
-                        // wins gesture arbitration against the
-                        // Button's internal tap — under
-                        // `simultaneousGesture` the tap also fired on
-                        // release, accidentally appending an extra
-                        // page every time the user long-pressed.
-                        .highPriorityGesture(
-                            LongPressGesture(minimumDuration: 0.45)
-                                .onEnded { _ in
-                                    showAddPageTemplatePicker = true
-                                    HapticManager.shared.toolSwitched()
-                                }
-                        )
+                        .accessibilityIdentifier("add-page")
                         .popover(isPresented: $showAddPageTemplatePicker,
                                  attachmentAnchor: .point(.top),
                                  arrowEdge: .bottom) {

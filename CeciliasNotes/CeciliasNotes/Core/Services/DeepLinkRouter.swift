@@ -29,6 +29,11 @@ final class DeepLinkRouter: ObservableObject {
     /// home surface.
     @Published var forceLibraryHome: Bool = false
 
+    /// Something the library should tell the user, such as a file that
+    /// could not be opened.
+    @Published var problem: String?
+    static let unreadableNotebook = "That notebook can't be opened. The file may be damaged or incomplete."
+
     /// Parses `ceciliasnotes://open/{uuid}`, `ceciliasnotes://notebook/{id}/page/{id}`,
     /// `ceciliasnotes://library`, `ceciliasnotes://settings`, `ceciliasnotes://quick-capture`,
     /// `ceciliasnotes://inbox` (bring-to-foreground only — share
@@ -50,10 +55,11 @@ final class DeepLinkRouter: ObservableObject {
                     try? Data(contentsOf: url)
                 }.value
                 if scoped { url.stopAccessingSecurityScopedResource() }
-                guard let data else { return }
-                if let notebook = await NotebookArchiveIO.importArchiveAsync(data: data) {
+                if let data, let notebook = await NotebookArchiveIO.importArchiveAsync(data: data) {
                     self?.openNotebookId = notebook.id
                     self?.openPageId = nil
+                } else {
+                    self?.problem = Self.unreadableNotebook
                 }
             }
             return

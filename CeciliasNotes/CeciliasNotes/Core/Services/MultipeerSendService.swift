@@ -346,7 +346,7 @@ final class MultipeerSendService: NSObject, ObservableObject {
     /// browser lane with real sender payloads, no radio needed.
     func handleIncoming(_ data: Data, from peer: MCPeerID) {
         guard data.count > 4 + 32 else { return }
-        let headerLen = Int(UInt32(bigEndian: data.prefix(4).withUnsafeBytes { $0.load(as: UInt32.self) }))
+        let headerLen = Int(UInt32(bigEndian: data.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }))
         guard data.count >= 4 + headerLen + 32 else { return }
         let headerData = data.subdata(in: 4..<(4 + headerLen))
         let hmacBytes = data.subdata(in: (4 + headerLen)..<(4 + headerLen + 32))

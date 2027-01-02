@@ -202,6 +202,17 @@ struct LibraryView: View {
                 Task { @MainActor in viewModel.refresh() }
             }
             .task { handleQuickCaptureOnLaunch() }
+            .onReceive(deepLink.$problem) { message in
+                guard let message else { return }
+                Task { @MainActor in
+                    deepLink.problem = nil
+                    viewModel.error = .unusableFile(message: message)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .shareInboxProblem)) { note in
+                guard let message = note.object as? String else { return }
+                Task { @MainActor in viewModel.error = .unusableFile(message: message) }
+            }
     }
 
     private var contentLayerBase: some View {
@@ -390,6 +401,10 @@ struct LibraryView: View {
                                     editingNotebook = notebook
                                 }
                             }
+                        } else {
+                            viewModel.error = .unusableFile(message: "That PDF couldn't be added. The file may be damaged.")
+                            // A full device can work later; a bad file can't.
+                            if !StorageSpace.shared.isLow { ShareInboxWatcher.shared.consume(url) }
                         }
                     }
                 },
@@ -434,6 +449,10 @@ struct LibraryView: View {
                                     editingNotebook = notebook
                                 }
                             }
+                        } else {
+                            viewModel.error = .unusableFile(message: "That picture couldn't be added. The file may be damaged.")
+                            // A full device can work later; a bad file can't.
+                            if !StorageSpace.shared.isLow { ShareInboxWatcher.shared.consume(url) }
                         }
                     }
                 },
@@ -675,10 +694,18 @@ struct LibraryView: View {
     }
 
     private func ingestShareCaptureFile(_ url: URL) {
-        guard let data = try? Data(contentsOf: url),
-              let payload = try? JSONDecoder().decode(ShareCapturePayload.self, from: data),
-              let notebookId = QuickCaptureSave.save(title: payload.title, body: payload.body)
-        else { return }
+        // Everything else waits behind a link or text, so one that can never
+        // be saved must not stay in the inbox.
+        guard let data = try? Data(contentsOf: url) else { return }
+        guard let payload = try? JSONDecoder().decode(ShareCapturePayload.self, from: data),
+              !(payload.title + payload.body).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            ShareInboxWatcher.shared.consume(url)
+            viewModel.error = .unusableFile(message: "Something you shared was empty or couldn't be read.")
+            offerNextSharedItem()
+            return
+        }
+        guard let notebookId = QuickCaptureSave.save(title: payload.title, body: payload.body) else { return }
         ShareInboxWatcher.shared.consume(url)
         viewModel.refresh()
         if let notebook = viewModel.notebook(id: notebookId) {
@@ -790,6 +817,7 @@ struct LibraryView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("gearshape")
             .accessibilityLabel("Settings")
 
             Menu {

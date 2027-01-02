@@ -58,13 +58,27 @@ enum QuickCaptureSave {
         )
         page.notebook = notebook
         context.insert(page)
-        notebook.pages = [page]
+        let parts = pages(of: trimmedBody)
+        var pages = [page]
+        for part in parts.dropFirst() {
+            let more = Page(notebookId: notebook.id, pageNumber: pages.count + 1, pageSize: .a4, backgroundTemplate: .blank)
+            more.notebook = notebook
+            context.insert(more)
+            let element = PageElement(
+                pageId: more.id, notebookId: notebook.id, kind: .text,
+                normalizedX: 0.08, normalizedY: 0.10, normalizedWidth: 0.84, normalizedHeight: 0.35, zIndex: 1
+            )
+            element.textContent = TextContent(text: part, source: .typed, size: .body)
+            context.insert(element)
+            pages.append(more)
+        }
+        notebook.pages = pages
         // Was left at 0 — the library card read "0 pages".
-        notebook.totalPageCount = 1
+        notebook.totalPageCount = pages.count
 
-        if !trimmedBody.isEmpty {
+        if let first = parts.first {
             _ = TextElementCommit.create(
-                text: trimmedBody,
+                text: first,
                 source: .typed,
                 pageId: page.id,
                 notebookId: notebook.id,
@@ -85,6 +99,36 @@ enum QuickCaptureSave {
         storage.scheduleSpotlightReindex(for: notebook)
         storage.scheduleWidgetSnapshot()
         return notebook.id
+    }
+
+    /// A shared article is longer than a page, and what runs off the end can't
+    /// be seen. Breaks at a line or a space where there is one.
+    static func pages(of text: String) -> [String] {
+        let lineWidth = 60, linesPerPage = 28
+        var result: [String] = []
+        var start = text.startIndex, lastBreak: String.Index?
+        var line = 1, column = 0
+        func add(_ part: Substring) {
+            let part = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !part.isEmpty { result.append(part) }
+        }
+        var i = start
+        while i < text.endIndex {
+            let character = text[i]
+            if character.isNewline { line += 1; column = 0 } else { column += 1 }
+            if column > lineWidth { line += 1; column = 1 }
+            if character.isWhitespace { lastBreak = i }
+            if line > linesPerPage {
+                let cut = lastBreak.flatMap { $0 > start ? $0 : nil } ?? i
+                add(text[start..<cut])
+                start = cut; i = cut; lastBreak = nil; line = 1; column = 0
+                if text[i].isNewline { i = text.index(after: i) }
+                continue
+            }
+            i = text.index(after: i)
+        }
+        add(text[start...])
+        return result
     }
 
     private static func unfiledSubjectId(context: ModelContext) -> UUID? {

@@ -16,7 +16,7 @@ final class MultipeerLiveInkTests: XCTestCase {
     /// `[4B BE header len][header JSON][32B HMAC][body]`.
     private func unpack(_ payload: Data) -> (header: [String: Any], hmac: Data, body: Data)? {
         guard payload.count > 4 + 32 else { return nil }
-        let headerLen = Int(UInt32(bigEndian: payload.prefix(4).withUnsafeBytes { $0.load(as: UInt32.self) }))
+        let headerLen = Int(UInt32(bigEndian: payload.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }))
         guard payload.count >= 4 + headerLen + 32 else { return nil }
         let headerData = payload.subdata(in: 4..<(4 + headerLen))
         let hmac = payload.subdata(in: (4 + headerLen)..<(4 + headerLen + 32))
@@ -28,7 +28,7 @@ final class MultipeerLiveInkTests: XCTestCase {
 
     private func verify(_ payload: Data, key: SymmetricKey) -> Bool {
         guard let unpacked = unpack(payload) else { return false }
-        let headerLen = Int(UInt32(bigEndian: payload.prefix(4).withUnsafeBytes { $0.load(as: UInt32.self) }))
+        let headerLen = Int(UInt32(bigEndian: payload.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }))
         let headerData = payload.subdata(in: 4..<(4 + headerLen))
         let computed = Data(HMAC<SHA256>.authenticationCode(for: headerData + unpacked.body, using: key))
         return computed == unpacked.hmac

@@ -69,6 +69,7 @@ final class CoverToneAssignerTests: XCTestCase {
             coverColorHex: "#FFFFFF"
         )
         nb.isDeleted = deleted
+        nb.deletedAt = deleted ? Date() : nil   // the app always sets both
         return nb
     }
 }

@@ -77,7 +77,7 @@ enum PDFReferenceImporter {
                       let page = document.page(at: index) else { continue }
                 let bounds = page.bounds(for: .mediaBox)
                 let aspect = max(0.01, Double(bounds.height) / Double(bounds.width))
-                let preview = renderPreviewImage(for: page, sourceBounds: bounds)
+                let preview = PDFPageImage.render(page, pixelsPerPoint: .infinity, maxPixels: previewLongestEdge)
                 let contentId = UUID()
                 let previewName: String? = preview.flatMap {
                     MediaStorage.writePDFPreview($0, contentId: contentId)
@@ -185,10 +185,10 @@ enum PDFReferenceImporter {
     private static let targetWidth: Double = 0.6
     /// Vertical offset between successive multi-page inserts.
     private static let staggerNormalizedY: Double = 0.04
-    /// Preview-image longest dimension in points (~400pt) — small
+    /// Preview-image longest side in pixels — small
     /// enough to render quickly at import time, large enough to
     /// look crisp while PDFKit's high-res render is in flight.
-    nonisolated private static let previewLongestEdge: CGFloat = 400
+    nonisolated private static let previewLongestEdge: CGFloat = 1000
 
     /// Run the import. Synchronous SwiftData calls hop to the main
     /// actor; the PDF read + preview rendering happen on a detached
@@ -232,10 +232,7 @@ enum PDFReferenceImporter {
                       let page = document.page(at: index) else { continue }
                 let bounds = page.bounds(for: .mediaBox)
                 let aspect = max(0.01, Double(bounds.height) / Double(bounds.width))
-                let preview = renderPreviewImage(
-                    for: page,
-                    sourceBounds: bounds
-                )
+                let preview = PDFPageImage.render(page, pixelsPerPoint: .infinity, maxPixels: previewLongestEdge)
                 let contentId = UUID()
                 let previewName: String? = preview.flatMap {
                     MediaStorage.writePDFPreview($0, contentId: contentId)
@@ -509,28 +506,6 @@ enum PDFReferenceImporter {
         }
         #endif
         return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private nonisolated static func renderPreviewImage(
-        for page: PDFPage,
-        sourceBounds: CGRect
-    ) -> UIImage? {
-        let longest = max(sourceBounds.width, sourceBounds.height)
-        let scale: CGFloat = longest > 0 ? previewLongestEdge / longest : 1.0
-        let pixelSize = CGSize(
-            width: sourceBounds.width * scale,
-            height: sourceBounds.height * scale
-        )
-        guard pixelSize.width > 0, pixelSize.height > 0 else { return nil }
-        let renderer = UIGraphicsImageRenderer(size: pixelSize)
-        return renderer.image { ctx in
-            UIColor.white.setFill()
-            ctx.fill(CGRect(origin: .zero, size: pixelSize))
-            let cg = ctx.cgContext
-            cg.translateBy(x: 0, y: pixelSize.height)
-            cg.scaleBy(x: scale, y: -scale)
-            page.draw(with: .mediaBox, to: cg)
-        }
     }
 
     private static func nextZIndex(forPageId pageId: UUID, context: ModelContext) -> Int {

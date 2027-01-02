@@ -144,9 +144,20 @@ struct CeciliasNotesApp: App {
         }
     }
 
+    @ViewBuilder private var rootContent: some View {
+        // `storageService` first: opening it is what sets the problem.
+        let _ = storageService
+        if let problem = StorageService.launchProblem {
+            StorageProblemView(problem: problem)
+        } else {
+            RootView()
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
-            RootView()
+            rootContent
+                .lowStorageBanner()
                 .overlay(alignment: .top) {
                     // Step 6: persistent recording pill — visible
                     // across the whole app while a recording is in
@@ -181,6 +192,9 @@ struct CeciliasNotesApp: App {
                 // in the environment and crashes.
                 .modelContainer(storageService.container)
                 .onAppear {
+                    // Nothing below may run against the empty stand-in: it
+                    // would treat every photo and recording as unused.
+                    guard StorageService.launchProblem == nil else { return }
                     // Session-scoped values that should not survive a relaunch:
                     // - pixel-eraser size (resets to the user's Settings default
                     //   each time the app cold-starts).
@@ -510,23 +524,6 @@ enum LaunchRecovery {
 final class CeciliasNotesAppDelegate: NSObject, UIApplicationDelegate {
 
     private static let shutdownKey = "app.shutdown.clean"
-    /// Phase 5A+5C Step 2: one-shot wipe gate. When this is absent
-    /// from `UserDefaults` on launch, the V4 → V5 media-record stores
-    /// are deleted (lectures first; audio + images added in later
-    /// substeps). The gate is set after the wipe so subsequent
-    /// launches no-op. There is intentionally no migration path —
-    /// existing UserDefaults JSON records are discarded outright per
-    /// the start-clean spec.
-    private static let v5WipeKey = "schema.v5.wiped"
-    /// Step 1 of the unified PageElement migration: one-shot wipe
-    /// gate for the V5 → V6 schema bump. When this is absent from
-    /// `UserDefaults` on launch, the V5 SwiftData store + the
-    /// `Documents/MediaAttachments/` tree are deleted so the V6
-    /// container opens onto a pristine library. Single-tester
-    /// start-clean — no migration plan, agreed in the V6 scoping
-    /// decision. The gate is set after the wipe so subsequent
-    /// launches no-op.
-    private static let v6WipeKey = "schema.v6.wiped"
 
     func application(
         _ application: UIApplication,
@@ -575,14 +572,16 @@ final class CeciliasNotesAppDelegate: NSObject, UIApplicationDelegate {
             dlog("[Launch] previous shutdown was DIRTY — forcing library home + clearing resume keys")
             #endif
         }
-        Self.runV5WipeIfNeeded(defaults: defaults)
-        Self.runV6WipeIfNeeded(defaults: defaults)
         // SwiftUI apps are scene-based, and iOS does not call
         // `applicationDidEnterBackground(_:)` for those. The notification
         // is always posted.
         NotificationCenter.default.addObserver(
             self, selector: #selector(didEnterBackground),
             name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(quitIfStorageFailed),
+            name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil
         )
         // The launch worked, so the next one may use iCloud. This also
         // covers launches in the background for iCloud pushes, which never
@@ -595,111 +594,14 @@ final class CeciliasNotesAppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
-    /// One-shot wipe on the first V5 launch. Two parts:
-    ///
-    ///   1. Remove legacy UserDefaults JSON metadata stores so the
-    ///      V5 SwiftData entities own those records exclusively.
-    ///   2. Delete the V4 SwiftData store proactively. The audio
-    ///      reshape (Step 3) drops `AudioAnnotation` columns; the
-    ///      `ModelContainer` would hit the mismatch fallback at
-    ///      `ceciliasNotesContainer()` and wipe anyway, but doing it here
-    ///      avoids a noisy failed-open log on first launch.
-    ///
-    /// Files on disk under `Documents/MediaAttachments/` are left in
-    /// place — they orphan silently and the user accepted that
-    /// trade-off in the V5 scoping decision.
-    ///
-    /// Keys removed (added per substep):
-    ///   • `lecture.store.v1` — Phase 5A+5C Step 2 (lectures).
-    ///   • Future: `media.attachments.v1` (images).
-    private static func runV5WipeIfNeeded(defaults: UserDefaults) {
-        guard defaults.object(forKey: v5WipeKey) == nil else { return }
-
-        // UserDefaults JSON stores (Phase 5A+5C Steps 2 + 4).
-        defaults.removeObject(forKey: "lecture.store.v1")
-        defaults.removeObject(forKey: "media.attachments.v1")
-
-        // SwiftData store + WAL/SHM sidecars. Best-effort —
-        // FileManager errors here are non-fatal because the
-        // ModelContainer's own fallback path will recover.
-        let storeURL = StorageService.ceciliasNotesDirectoryURL
-            .appendingPathComponent("ceciliasnotes.sqlite")
-        try? FileManager.default.removeItem(at: storeURL)
-        for suffix in ["-shm", "-wal", "-journal"] {
-            try? FileManager.default.removeItem(
-                at: URL(fileURLWithPath: storeURL.path + suffix)
-            )
-        }
-
-        defaults.set(true, forKey: v5WipeKey)
-        #if DEBUG
-        dlog("[Launch] V5 wipe applied — UserDefaults media stores + V4 SwiftData store cleared")
-        #endif
-    }
-
-    /// One-shot wipe on the first V6 launch. Three parts:
-    ///
-    ///   1. Delete the V5 SwiftData store + WAL/SHM sidecars. The
-    ///      V6 schema adds `PageElement` and 7 content entities;
-    ///      single-tester start-clean rather than writing a
-    ///      migration plan.
-    ///   2. Wipe `Documents/MediaAttachments/` (images, audio,
-    ///      lectures, pdfs, pdf-previews). The V5 media files
-    ///      reference rows that no longer exist; they orphan
-    ///      otherwise and bloat iCloud Drive.
-    ///   3. Drop the V5 resume pointers so the editor doesn't try
-    ///      to restore into a notebook that no longer exists.
-    ///
-    /// Preserved: theme prefs (App Group UserDefaults), app
-    /// settings, onboarding flags, per-notebook UUID-keyed stores
-    /// (CoverToneStore, NotebookPreferencesStore, PDFBackingStore,
-    /// etc.). Those last entries orphan harmlessly — their keys
-    /// reference UUIDs that no longer exist in SwiftData, so
-    /// nothing reads them. A future garbage-collection pass can
-    /// sweep them when convenient.
-    ///
-    /// The CloudKit server-side copy stays intact; on first launch
-    /// with the V6 container, CloudKit will start syncing the V6
-    /// schema's empty model set up to the server, which (because
-    /// V6 keeps all V5 entity types in its model list) drops no
-    /// existing CloudKit records — they just won't be visible
-    /// locally until the user re-adds them.
-    ///
-    /// Files on disk are best-effort — FileManager errors are
-    /// non-fatal because the ModelContainer's own mismatch fallback
-    /// will recover the SwiftData side regardless.
-    private static func runV6WipeIfNeeded(defaults: UserDefaults) {
-        guard defaults.object(forKey: v6WipeKey) == nil else { return }
-
-        // 1. SwiftData store + sidecars.
-        let storeURL = StorageService.ceciliasNotesDirectoryURL
-            .appendingPathComponent("ceciliasnotes.sqlite")
-        try? FileManager.default.removeItem(at: storeURL)
-        for suffix in ["-shm", "-wal", "-journal"] {
-            try? FileManager.default.removeItem(
-                at: URL(fileURLWithPath: storeURL.path + suffix)
-            )
-        }
-
-        // 2. MediaAttachments tree (images, audio, lectures, pdfs).
-        if let docs = FileManager.default.urls(
-            for: .documentDirectory, in: .userDomainMask
-        ).first {
-            let mediaRoot = docs.appendingPathComponent("MediaAttachments")
-            try? FileManager.default.removeItem(at: mediaRoot)
-        }
-
-        // 3. Resume pointers referencing now-deleted notebooks.
-        defaults.removeObject(forKey: "ceciliasnotes.resume.lastNotebookId")
-        defaults.removeObject(forKey: "ceciliasnotes.resume.lastPageIndex")
-
-        defaults.set(true, forKey: v6WipeKey)
-        #if DEBUG
-        dlog("[Launch] V6 wipe applied — V5 SwiftData store + Documents/MediaAttachments/ cleared")
-        #endif
+    /// The library could not be opened: start afresh next time the app is
+    /// opened. Only ever while the app is off screen.
+    @objc private func quitIfStorageFailed() {
+        if StorageService.launchProblem != nil, UIApplication.shared.applicationState == .background { exit(0) }
     }
 
     @objc private func didEnterBackground() {
+        quitIfStorageFailed()
         // Don't mark a hung session as cleanly shut down — otherwise
         // force-quit after an ANR still auto-resumes the bad notebook.
         if !SessionHealth.hadHangThisSession {

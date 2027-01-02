@@ -73,27 +73,6 @@ actor ImageProcessingService {
         )
     }
 
-    /// Rasterise a single PDF page to UIImage at 200dpi. Imported
-    /// PDF pages now display full-page (not the photo-style 60%
-    /// centre rect), so 150dpi read slightly soft on 2x screens;
-    /// 200dpi of an A4 page (~1654×2339px) stays well under the
-    /// 4096 downscale cap.
-    func rasterisePDFPage(_ page: CGPDFPage) async throws -> UIImage {
-        let mediaBox = page.getBoxRect(.mediaBox)
-        let scale: CGFloat = 200.0 / 72.0   // 200dpi from 72pt PDF points
-        let size = CGSize(width: mediaBox.width * scale, height: mediaBox.height * scale)
-
-        let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { ctx in
-            let cgCtx = ctx.cgContext
-            cgCtx.setFillColor(UIColor.white.cgColor)
-            cgCtx.fill(CGRect(origin: .zero, size: size))
-            cgCtx.translateBy(x: 0, y: size.height)
-            cgCtx.scaleBy(x: scale, y: -scale)
-            cgCtx.drawPDFPage(page)
-        }
-    }
-
     // MARK: - Decode
 
     private func decode(_ input: ImageInput) throws -> UIImage {
@@ -126,11 +105,19 @@ actor ImageProcessingService {
         }
     }
 
+    /// Sizes here are pixels. The default would multiply them by the screen's
+    /// scale: nine times the memory on an iPhone.
+    private func renderer(_ size: CGSize, scale: CGFloat = 1) -> UIGraphicsImageRenderer {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        return UIGraphicsImageRenderer(size: size, format: format)
+    }
+
     // MARK: - Orient
 
     private func applyExifOrientation(_ image: UIImage) -> UIImage {
         guard image.imageOrientation != .up else { return image }
-        let renderer = UIGraphicsImageRenderer(size: image.size)
+        let renderer = renderer(image.size)
         return renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: image.size)) }
     }
 
@@ -141,7 +128,7 @@ actor ImageProcessingService {
         guard longest > maxLongestEdge else { return image }
         let scale  = maxLongestEdge / longest
         let newSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: newSize)
+        let renderer = renderer(newSize)
         return renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: newSize)) }
     }
 
@@ -152,7 +139,7 @@ actor ImageProcessingService {
         guard longest > thumbMaxDimension else { return image }
         let scale   = thumbMaxDimension / longest
         let newSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: newSize)
+        let renderer = renderer(newSize, scale: 2)
         return renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: newSize)) }
     }
 }

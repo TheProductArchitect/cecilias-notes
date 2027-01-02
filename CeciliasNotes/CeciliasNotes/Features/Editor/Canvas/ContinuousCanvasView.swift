@@ -568,6 +568,8 @@ struct ContinuousCanvasView: UIViewRepresentable {
             var overlaysHost: UIHostingController<PageOverlaysContainer>?
             var canvasView: PKCanvasView?  // lazy-mounted when in warm band
             var saveTask: Task<Void, Never>?
+            /// The first change that no save has picked up yet.
+            var unsavedSince: Date?
             var strokeDecodeTask: Task<Void, Never>?
             var strokeDecodeGeneration: UInt = 0
             var isDirty: Bool = false
@@ -2912,8 +2914,11 @@ struct ContinuousCanvasView: UIViewRepresentable {
             }
             hosts[i].isDirty = true
             hosts[i].saveTask?.cancel()
+            let since = hosts[i].unsavedSince ?? Date()
+            hosts[i].unsavedSince = since
+            let delay = Self.saveDelay(unsavedFor: Date().timeIntervalSince(since))
             hosts[i].saveTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1.2))
+                try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled, let self else { return }
                 await MainActor.run {
                     guard let idx = self.hosts.firstIndex(where: { $0.pageId == pageId }),
@@ -2925,8 +2930,15 @@ struct ContinuousCanvasView: UIViewRepresentable {
                     // was the "ANR from just ink strokes" report.
                     self.viewModel.savePageAsync(page, drawing: canvas.inkToSave)
                     self.hosts[idx].isDirty = false
+                    self.hosts[idx].unsavedSince = nil
                 }
             }
+        }
+
+        /// Save 1.2 s after the last stroke, but never leave ink unsaved for
+        /// more than 5 s: someone writing without a pause kept putting it off.
+        static func saveDelay(unsavedFor seconds: TimeInterval) -> TimeInterval {
+            min(1.2, max(0, 5 - seconds))
         }
 
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {

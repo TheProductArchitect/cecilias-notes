@@ -53,10 +53,9 @@ final class PDFImportFlowTests: XCTestCase {
     private func pdfPageIndices(_ nb: Notebook) -> [Int?] {
         storage.fetchPages(in: nb).map { page in
             let pid = page.id
-            let pdfKind = ElementKind.pdfPage
             let els = (try? storage.context.fetch(FetchDescriptor<PageElement>(
-                predicate: #Predicate { $0.pageId == pid && $0.kind == pdfKind && $0.deletedAt == nil }
-            ))) ?? []
+                predicate: #Predicate { $0.pageId == pid && $0.deletedAt == nil }
+            )))?.filter { $0.kind == .pdfPage } ?? []   // iOS 17 can't search by an enum
             return els.isEmpty ? nil : els.count
         }
     }

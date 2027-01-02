@@ -73,11 +73,13 @@ final class ElementEditFlowTests: XCTestCase {
         try Data(repeating: 1, count: 64).write(to: content.fileURL)
         files.append(content.fileURL)
 
+        let file = content.fileURL
+
         el.deletedAt = Date()
         try storage.context.save()
         let trash = TrashService(storage: storage)
         try trash.permanentlyDelete(try XCTUnwrap(trash.fetchAll().first { $0.id == el.id }))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: content.fileURL.path),
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path),
                        "recording must not be left behind on disk")
     }
 }

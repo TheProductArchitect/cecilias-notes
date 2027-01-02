@@ -96,6 +96,11 @@ final class LassoSelectionState: ObservableObject {
 
     // MARK: - Mutators
 
+    /// When something was last selected. iOS 17 tells the tapped shape about a
+    /// tap before the page, so the page must not clear what that tap selected.
+    private(set) var selectedAt: TimeInterval = 0
+    var wasJustSelected: Bool { ProcessInfo.processInfo.systemUptime - selectedAt < 0.25 }
+
     /// Replace the selection wholesale. Called by the lasso
     /// overlay on `.onEnded` after intersection testing completes.
     /// Empty inputs collapse to `clear()` so the chrome disappears
@@ -117,6 +122,7 @@ final class LassoSelectionState: ObservableObject {
         self.selectionBounds         = bounds
         self.hullPoints              = hull
         selectionVersion &+= 1
+        selectedAt = ProcessInfo.processInfo.systemUptime
         LassoLiveDrag.shared.reset()
     }
 

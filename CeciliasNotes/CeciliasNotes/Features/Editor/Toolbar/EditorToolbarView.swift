@@ -241,7 +241,7 @@ struct EditorToolbarView: View {
     // MARK: Action chrome (right of centre)
 
     private var actionCluster: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: isCompact ? 0 : 4) {   // a 375 pt iPhone has no room to spare
             // Page strip toggle stays available on read-only
             // devices — it's pure navigation, not mutation.
             iconButton("rectangle.bottomthird.inset.filled") { onTogglePageStrip() }
@@ -343,6 +343,7 @@ struct EditorToolbarView: View {
                 .frame(width: 32, height: 32)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(recordingSession.state.isRecording ? "mic.fill" : "mic")
         // Explicit attachment anchor + arrow edge. Without these,
         // SwiftUI's first attempt at presenting this popover silently
         // no-ops because the Button's frame hasn't been measured by
@@ -543,6 +544,7 @@ struct EditorToolbarView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+        .accessibilityIdentifier(systemName)
     }
 
     // MARK: - Recording mode popover (Step 6)

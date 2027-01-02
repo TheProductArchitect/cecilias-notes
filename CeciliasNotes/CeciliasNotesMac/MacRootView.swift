@@ -136,6 +136,13 @@ struct MacRootView: View {
                 }
             }
             .onChange(of: deepLink.openNotebookId, perform: handleDeepLinkNotebook)
+            .onReceive(deepLink.$problem) { message in
+                guard let message else { return }
+                Task { @MainActor in
+                    deepLink.problem = nil
+                    importFeedback = MacImportFeedback(title: "Import failed", message: message)
+                }
+            }
             .onChange(of: deepLink.openSettings, perform: handleDeepLinkSettings)
             .onChange(of: deepLink.forceLibraryHome, perform: handleForceLibraryHome)
             .onChange(of: deepLink.pendingQuickCapture, perform: handlePendingQuickCapture)

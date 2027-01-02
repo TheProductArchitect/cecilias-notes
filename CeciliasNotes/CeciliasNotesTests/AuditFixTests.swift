@@ -96,7 +96,6 @@ final class AuditFixTests: XCTestCase {
             rotation: 0, zIndex: 1, opacity: 1, isLocked: false)
         let audio = AudioContent(id: audioId, filename: "\(audioId.uuidString).m4a",
                                  durationSeconds: 3, transcript: "hello")
-        audio.element = audioElement
         audioElement.audioContent = audio
         storage.context.insert(audioElement)
 
@@ -105,7 +104,6 @@ final class AuditFixTests: XCTestCase {
             normalizedX: 0.1, normalizedY: 0.1, normalizedWidth: 0.5, normalizedHeight: 0.1,
             rotation: 0, zIndex: 1, opacity: 1, isLocked: false)
         let text = TextContent(text: "world", source: .typed, size: .body, anchorAudioId: audioId)
-        text.element = textElement
         textElement.textContent = text
         storage.context.insert(textElement)
         try storage.context.save()
@@ -176,7 +174,6 @@ final class AuditFixTests: XCTestCase {
             normalizedX: 0.1, normalizedY: 0.1, normalizedWidth: 0.2, normalizedHeight: 0.2,
             rotation: 0, zIndex: 1, opacity: 1, isLocked: false)
         let sticky = StickyNoteContent(text: "note", colorVariant: "yellow")
-        sticky.element = element
         element.stickyNoteContent = sticky
         storage.context.insert(element)
         element.deletedAt = Date()

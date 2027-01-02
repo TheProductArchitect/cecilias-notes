@@ -400,6 +400,11 @@ final class LibraryViewModel: ObservableObject {
         }
 
         refresh()
+        // The remembered subject may have been deleted on another device.
+        if let id = selectedSubjectId, !subjects.contains(where: { $0.id == id }) {
+            selectedSubjectId = nil
+            refreshNotebooksOnly()
+        }
 
         $searchText
             .debounce(for: .milliseconds(250), scheduler: RunLoop.main)

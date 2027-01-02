@@ -555,12 +555,7 @@ private struct AudioElementStripContent: View {
             }
     }
 
-    private func format(_ seconds: Double) -> String {
-        let s = Int(seconds.rounded())
-        let minutes = s / 60
-        let secs = s % 60
-        return String(format: "%d:%02d", minutes, secs)
-    }
+    private func format(_ seconds: Double) -> String { clockTime(seconds) }
 }
 
 private struct ShareTextItem: Identifiable {

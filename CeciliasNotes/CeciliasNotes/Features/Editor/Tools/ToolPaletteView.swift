@@ -364,8 +364,13 @@ struct ToolPaletteView: View {
         let currentVariant = ToolCategoryStore.lastVariant(for: category)
         let isActive       = category.variants.contains(viewModel.selectedTool.identity)
 
-        return Button {
+        return HoldButton {
             handleCategoryTap(category)
+        } onHold: {
+            // Long-press → variant picker.
+            guard category.variants.count > 1 else { return }
+            HapticManager.shared.contextMenuOpened()
+            openVariantCategory = category
         } label: {
             // Phase D: active state is icon-colour-only (brand accent),
             // no filled pill. The matched-geometry indicator is gone
@@ -390,22 +395,6 @@ struct ToolPaletteView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.ceciliasNotesPressable)
-        // Long-press → variant picker. `.highPriorityGesture` makes
-        // the long-press resolve *before* the Button's internal tap
-        // recogniser — so a hold reaches the variant picker without
-        // racing the Button. Quick taps fail the 0.4s threshold and
-        // still fall through to the Button's tap. The earlier
-        // `.onLongPressGesture` form sat downstream of the Button
-        // and never saw events on iOS 17+ because the Button's tap
-        // gesture absorbed the press first.
-        .highPriorityGesture(
-            LongPressGesture(minimumDuration: 0.4)
-                .onEnded { _ in
-                    guard category.variants.count > 1 else { return }
-                    HapticManager.shared.contextMenuOpened()
-                    openVariantCategory = category
-                }
-        )
         .accessibilityLabel(A11y.toolLabel(name: category.displayName, isActive: isActive))
         .accessibilityHint(A11y.toolHint)
         // Variant picker popover anchored to this button.
@@ -511,6 +500,22 @@ struct ToolPaletteView: View {
 
     // MARK: Tool button
 
+    /// Tools with a picker open it on a long press.
+    private func holdAction(for identity: CeciliasNotesTool.Identity) -> (() -> Void)? {
+        let open: () -> Void
+        switch identity {
+        case .eraser: open = { showEraserPopover = true }
+        case .lasso:  open = { showLassoVariantPopover = true }
+        case .image:  open = { showImageVariantPopover = true }
+        case .shape:  open = { showShapeVariantPopover = true }
+        default:      return nil
+        }
+        return {
+            HapticManager.shared.contextMenuOpened()
+            open()
+        }
+    }
+
     @ViewBuilder
     private func toolButton(_ identity: CeciliasNotesTool.Identity) -> some View {
         let isActive = viewModel.selectedTool.identity == identity
@@ -518,9 +523,7 @@ struct ToolPaletteView: View {
         // (`tool.image.variant`), so the user can see whether a tap
         // will open the camera or the photo library before they tap.
         let glyph: String = identity == .image ? imageVariant.systemImage : identity.systemImage
-        let core = Button {
-            handleToolTap(identity)
-        } label: {
+        let core = HoldButton(action: { handleToolTap(identity) }, onHold: holdAction(for: identity)) {
             // Phase D: icon-colour-only active state (no filled pill).
             Image(systemName: glyph)
                 .font(.system(size: 17, weight: .medium))
@@ -532,23 +535,8 @@ struct ToolPaletteView: View {
         .accessibilityLabel(A11y.toolLabel(name: identity.displayName, isActive: isActive))
         .accessibilityHint(A11y.toolHint)
 
-        // Eraser is the only tool with a variant picker today
-        // (whole-stroke / pixel + erase-page). `.highPriorityGesture`
-        // makes the long-press resolve before the Button's tap so a
-        // hold reaches the picker; quick taps fail the threshold and
-        // fall through to the tap action. The earlier
-        // `.onLongPressGesture` placed after `.buttonStyle` never
-        // received events on iOS 17+ — the Button's tap recogniser
-        // consumed them first.
         if identity == .eraser {
             core
-                .highPriorityGesture(
-                    LongPressGesture(minimumDuration: 0.4)
-                        .onEnded { _ in
-                            HapticManager.shared.contextMenuOpened()
-                            showEraserPopover = true
-                        }
-                )
                 .popover(isPresented: $showEraserPopover) {
                     eraserPopover
                         .presentationCompactAdaptation(.popover)
@@ -559,13 +547,6 @@ struct ToolPaletteView: View {
             // last-used mode — persisted via UserDefaults inside
             // `LassoSelectionState`.
             core
-                .highPriorityGesture(
-                    LongPressGesture(minimumDuration: 0.4)
-                        .onEnded { _ in
-                            HapticManager.shared.contextMenuOpened()
-                            showLassoVariantPopover = true
-                        }
-                )
                 .popover(isPresented: $showLassoVariantPopover) {
                     lassoVariantPopover
                         .presentationCompactAdaptation(.popover)
@@ -577,13 +558,6 @@ struct ToolPaletteView: View {
             // captured image lands at page centre via the standard
             // imageImportRequested → imageImportCompleted chain.
             core
-                .highPriorityGesture(
-                    LongPressGesture(minimumDuration: 0.4)
-                        .onEnded { _ in
-                            HapticManager.shared.contextMenuOpened()
-                            showImageVariantPopover = true
-                        }
-                )
                 .popover(isPresented: $showImageVariantPopover) {
                     imageVariantPopover
                         .presentationCompactAdaptation(.popover)
@@ -594,13 +568,6 @@ struct ToolPaletteView: View {
             // tool using the last-used kind, persisted via
             // @AppStorage("ceciliasnotes.shape.lastKind").
             core
-                .highPriorityGesture(
-                    LongPressGesture(minimumDuration: 0.4)
-                        .onEnded { _ in
-                            HapticManager.shared.contextMenuOpened()
-                            showShapeVariantPopover = true
-                        }
-                )
                 .popover(isPresented: $showShapeVariantPopover) {
                     shapeVariantPopover
                         .presentationCompactAdaptation(.popover)

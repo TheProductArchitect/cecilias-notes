@@ -19,8 +19,14 @@ extension XCUIApplication {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             if signals.contains(where: { $0.exists }) { return true }
+            // iOS 17 hides the editor from tests while a new notebook's setup sheet is open.
+            if #unavailable(iOS 18) {
+                let done = buttons.matching(NSPredicate(format: "label ==[c] 'done'")).firstMatch
+                if done.exists, done.isHittable { done.tap() }
+            }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         } while Date() < deadline
+        print("CN-BUTTONS " + buttons.allElementsBoundByIndex.map { "\($0.label)|\($0.identifier)" }.joined(separator: "; "))
         return false
     }
 }

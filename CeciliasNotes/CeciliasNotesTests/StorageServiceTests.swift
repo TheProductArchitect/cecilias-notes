@@ -221,4 +221,33 @@ final class StorageServiceTests: XCTestCase {
         ctx.insert(makeDupNotebook(id: UUID(), title: "b"))
         XCTAssertEqual(StorageService.runDuplicatePurge(in: ctx), 0)
     }
+
+    /// The saved library is checked with a direct database query first, so
+    /// the query has to notice a duplicate in every kind of row.
+    func test_runDuplicatePurge_findsDuplicatesInASavedLibrary() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dup-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let schema = Schema(versionedSchema: CeciliasNotesSchemaV6.self)
+        let saved = try ModelContainer(for: schema, configurations: ModelConfiguration(
+            schema: schema, url: dir.appendingPathComponent("t.sqlite"), cloudKitDatabase: .none))
+        func check(_ kind: String, _ make: (UUID) -> any PersistentModel) throws {
+            let id = UUID()
+            for expected in [0, 1] {
+                let ctx = ModelContext(saved)
+                ctx.insert(make(id))
+                try ctx.save()
+                XCTAssertEqual(StorageService.runDuplicatePurge(in: ctx), expected, kind)
+                try ctx.save()
+            }
+        }
+        try check("notebook") { makeDupNotebook(id: $0, title: "n") }
+        try check("page") { let p = Page(notebookId: UUID(), pageNumber: 1, pageSize: .a4, backgroundTemplate: .blank); p.id = $0; return p }
+        try check("element") {
+            let e = PageElement(pageId: UUID(), notebookId: UUID(), kind: .text, normalizedX: 0, normalizedY: 0,
+                                normalizedWidth: 1, normalizedHeight: 1, zIndex: 0)
+            e.id = $0; return e
+        }
+        try check("subject") { let s = Subject(name: "s", colorHex: "#000000"); s.id = $0; return s }
+    }
 }

@@ -139,7 +139,7 @@ enum MacMeetingSummary {
         guard let element = fetchElement(id) else { return }
         let context = StorageService.shared.context
         Page.clearInkbookStash(forPageId: element.pageId, context: context)
-        context.delete(element)
+        context.deleteElement(element)
         try? context.save()
     }
 

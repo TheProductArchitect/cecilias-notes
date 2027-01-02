@@ -245,7 +245,7 @@ private struct IIFilesPicker: UIViewControllerRepresentable {
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             let data = try? Data(contentsOf: url)
-            let image = data.flatMap { UIImage(data: $0) }
+            let image = data.flatMap { SizedImage.load($0, maxPixels: SizedImage.stored) }
             let ext = (url.pathExtension.lowercased().isEmpty ? "jpg" : url.pathExtension.lowercased())
             controller.dismiss(animated: true) { self.onResult(image, ext) }
         }

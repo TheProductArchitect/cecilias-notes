@@ -65,6 +65,14 @@ final class KeyboardObserver: ObservableObject {
         }
     }
 
+    /// How much of the screen a docked keyboard covers. Turning the device posts
+    /// "will show" with no keyboard open, its frame below the screen. Taken at
+    /// its word, the editor put its tap-to-close layer over the page for good.
+    static func coveredHeight(_ frame: CGRect, screen: CGRect = UIScreen.main.bounds) -> CGFloat {
+        let covered = frame.intersection(screen)
+        return covered.isNull || TextInputFocus.current == nil ? 0 : covered.height
+    }
+
     private func updateState(from note: Notification, visible: Bool) {
         guard let frameEnd = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey]
                 as? CGRect
@@ -78,12 +86,12 @@ final class KeyboardObserver: ObservableObject {
         let screenWidth  = UIScreen.main.bounds.width
         let widthRatio   = screenWidth > 0 ? frameEnd.width / screenWidth : 1
         let floating     = widthRatio < 0.9
-        let height       = floating ? 0 : frameEnd.height
 
         // Defer the @Published writes — see `keyboardWillHide`
         // header comment for the SwiftUI view-update race.
         Task { @MainActor [weak self] in
-            self?.apply(visible: visible, floating: floating, height: height)
+            let height = floating ? 0 : Self.coveredHeight(frameEnd)
+            self?.apply(visible: visible && (floating || height > 0), floating: floating, height: height)
         }
     }
 
@@ -96,5 +104,23 @@ final class KeyboardObserver: ObservableObject {
         if isFloatingKeyboard != floating { isFloatingKeyboard = floating }
         if isKeyboardVisible  != visible  { isKeyboardVisible  = visible }
         if keyboardHeight     != height   { keyboardHeight     = height }
+    }
+}
+
+/// The text field or view being typed in, if any.
+@MainActor
+private enum TextInputFocus {
+    private static weak var found: UIResponder?
+    static var current: UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.reportAsFocused), to: nil, from: nil, for: nil)
+        return found
+    }
+    fileprivate static func report(_ responder: UIResponder) { found = responder }
+}
+
+private extension UIResponder {
+    @objc func reportAsFocused() {
+        if self is UITextInput || self is UIKeyInput { TextInputFocus.report(self) }
     }
 }

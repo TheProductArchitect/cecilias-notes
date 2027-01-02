@@ -396,6 +396,7 @@ struct LibraryHeaderView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.ceciliasNotesPressable)
+            .accessibilityIdentifier("gearshape")
             .accessibilityLabel("Settings")
 
             if let exportsBinding = isShowingRecentExports {

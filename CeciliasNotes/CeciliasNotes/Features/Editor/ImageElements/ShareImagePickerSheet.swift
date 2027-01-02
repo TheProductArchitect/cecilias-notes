@@ -18,6 +18,7 @@ struct ShareImagePickerSheet: View {
     @State private var pickedSubjectId: UUID?
     @State private var pickedNotebookId: UUID?
     @State private var useNewNotebook: Bool = true
+    @State private var unreadable = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -80,7 +81,17 @@ struct ShareImagePickerSheet: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(theme.surface)
                 .frame(height: 160)
-                .overlay(ProgressView().tint(theme.accent))
+                .overlay {
+                    if unreadable {
+                        Text("This picture can't be opened. The file may be damaged.")
+                            .font(.ceciliasNotesCaption)
+                            .foregroundStyle(theme.foregroundSubtle)
+                            .multilineTextAlignment(.center)
+                            .padding()
+                    } else {
+                        ProgressView().tint(theme.accent)
+                    }
+                }
         }
     }
 
@@ -206,7 +217,8 @@ struct ShareImagePickerSheet: View {
     }
 
     private var canConfirm: Bool {
-        if useNewNotebook { return !subjects.isEmpty }
+        if unreadable { return false }
+        if useNewNotebook { return true }   // without a subject it goes to "Imports"
         return !notebooks.isEmpty
     }
 
@@ -221,8 +233,8 @@ struct ShareImagePickerSheet: View {
         let url = sourceURL
         let image: UIImage? = await Task.detached(priority: .userInitiated) {
             guard let data = try? Data(contentsOf: url) else { return nil }
-            return UIImage(data: data)
+            return SizedImage.load(data, maxPixels: 1200)
         }.value
-        await MainActor.run { self.preview = image }
+        await MainActor.run { self.preview = image; self.unreadable = image == nil }
     }
 }

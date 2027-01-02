@@ -291,7 +291,7 @@ enum MultipeerPairingStore {
         // user-typed code, not Apple's CSPRNG.
         let n: UInt32
         if status == errSecSuccess {
-            n = bytes.withUnsafeBytes { $0.load(as: UInt32.self) }
+            n = bytes.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
         } else {
             n = UInt32.random(in: 0...UInt32.max)
         }

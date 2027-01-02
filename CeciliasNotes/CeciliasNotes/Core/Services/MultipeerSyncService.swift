@@ -357,7 +357,7 @@ final class MultipeerSyncService: NSObject, ObservableObject {
             status = .error("Payload too small from \(peer.displayName)")
             return
         }
-        let headerLen = Int(UInt32(bigEndian: data.prefix(4).withUnsafeBytes { $0.load(as: UInt32.self) }))
+        let headerLen = Int(UInt32(bigEndian: data.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }))
         guard data.count >= 4 + headerLen + 32 else {
             status = .error("Malformed payload from \(peer.displayName)")
             return
@@ -662,17 +662,22 @@ final class MultipeerSyncService: NSObject, ObservableObject {
         let previous = lastInboxWrite
         lastInboxWrite = Task {
             await previous?.value
-            guard let inbox = await CeciliasNotesFileWatcher.sharedInboxURL() else {
-                status = .error("iCloud inbox unavailable — can't write the file")
-                return
-            }
+            let shared = await CeciliasNotesFileWatcher.sharedInboxURL()
+            // Without iCloud: a folder of its own per file, so the next one
+            // can't replace it before it is imported.
+            let inbox = shared ?? StorageService.ceciliasNotesDirectoryURL
+                .appendingPathComponent("Received/\(UUID().uuidString)")
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
                     try body.write(to: inbox.appendingPathComponent(safeName), options: .atomic)
                 }.value
                 status = .received(peerName: peerName, filename: safeName)
-                CeciliasNotesFileWatcher.shared.rescan()
+                if shared == nil {
+                    CeciliasNotesFileWatcher.shared.importWithoutICloud(inbox.appendingPathComponent(safeName))
+                } else {
+                    CeciliasNotesFileWatcher.shared.rescan()
+                }
             } catch {
                 status = .error("Couldn't save \(safeName): \(error.localizedDescription)")
             }

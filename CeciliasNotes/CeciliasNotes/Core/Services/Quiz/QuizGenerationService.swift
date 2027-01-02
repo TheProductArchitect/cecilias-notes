@@ -63,6 +63,7 @@ final class QuizGenerationService: ObservableObject {
     /// counts even if they bypass the UI clamp.
     static let maxQuestionsPerGeneration: Int = 20
     static let minQuestionsPerGeneration: Int = 1
+    private static let macAnswerLimit: Double = 120
 
     @discardableResult
     func createQuiz(
@@ -132,26 +133,35 @@ final class QuizGenerationService: ObservableObject {
         let documents = QuizSourceCollector.collect(scope: scope, context: context)
 
         if tier == .mcp {
-            // Hand off to the Mac helper via the iCloud Inbox. We keep
-            // `generatingQuizIDs` set — the sidebar spinner stays
-            // visible — until the response file lands and
-            // `mcpResponseReceived(...)` clears the flag. If the helper
-            // never replies, the quiz stays in "generating" state; the
-            // user can regenerate via the detail view.
+            // Hand off to the Mac helper via the iCloud Inbox. The spinner
+            // stays until `mcpResponseReceived(...)`, or for two minutes:
+            // then the quiz is made here if possible. Never wait forever.
             let title = fetchQuiz(id: quizID)?.title ?? "new quiz"
             let existing = fetchQuiz(id: quizID)?.orderedQuestions.count ?? 0
-            await QuizMCPExchange.writeRequest(
+            let asked = await QuizMCPExchange.writeRequest(
                 quizID: quizID,
                 title: title,
                 format: format,
                 questionCount: count,
                 existingQuestionCount: existing,
                 documents: documents
-            )
-            return
+            ) != nil
+            if asked {
+                try? await Task.sleep(for: .seconds(Self.macAnswerLimit))
+                guard generatingQuizIDs.contains(quizID) else { return }
+            }
+            guard IntelligenceService.shared.canRun else {
+                QuizDiagnosticStore.record(asked ? .waitingForMac : .macNeedsICloud, for: quizID)
+                generatingQuizIDs.remove(quizID)
+                return
+            }
         }
 
+        // Without an answer from the Mac, this device makes the quiz.
+        let tier = tier == .mcp ? .appleIntelligence : tier
         let generated = await generateQuestions(documents: documents, format: format, tier: tier, count: count)
+        // The Mac answered in the meantime.
+        if let quiz = fetchQuiz(id: quizID), !generatingQuizIDs.contains(quizID), !quiz.orderedQuestions.isEmpty { return }
         guard let quiz = fetchQuiz(id: quizID) else {
             generatingQuizIDs.remove(quizID)
             return
@@ -197,6 +207,8 @@ final class QuizGenerationService: ObservableObject {
         defer { generatingQuizIDs.remove(quizID) }
         guard let quiz = fetchQuiz(id: quizID) else { return }
         let startingAt = quiz.orderedQuestions.count
+        // Too late: the quiz was already made on this device.
+        guard startingAt == 0 || generatingQuizIDs.contains(quizID) else { return }
         persist(questions, into: quiz, startingAt: startingAt)
         if !questions.isEmpty { QuizDiagnosticStore.clear(quizID) }
 #if os(iOS)

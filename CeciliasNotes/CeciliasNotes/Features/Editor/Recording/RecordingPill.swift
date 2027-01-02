@@ -89,10 +89,7 @@ struct RecordingPill: View {
         .frame(maxWidth: 320)
     }
 
-    private func formatElapsed(_ seconds: Double) -> String {
-        let s = Int(seconds.rounded())
-        return String(format: "%d:%02d", s / 60, s % 60)
-    }
+    private func formatElapsed(_ seconds: Double) -> String { clockTime(seconds) }
 }
 
 extension Notification.Name {

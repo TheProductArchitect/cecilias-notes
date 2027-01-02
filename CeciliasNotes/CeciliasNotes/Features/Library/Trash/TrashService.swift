@@ -368,7 +368,7 @@ final class TrashService {
         default:
             break
         }
-        context.delete(element)
+        context.deleteElement(element)
     }
 
     // MARK: - Fetch helpers
@@ -442,8 +442,8 @@ final class TrashService {
         switch element.kind {
         case .image:      return "Image"
         case .audio:
-            let secs = Int((element.audioContent?.durationSeconds ?? 0).rounded())
-            return secs > 0 ? "Audio (\(secs)s)" : "Audio"
+            let length = element.audioContent?.durationSeconds ?? 0
+            return length >= 0.5 ? "Audio (\(clockTime(length)))" : "Audio"
         case .stickyNote:
             let text = element.stickyNoteContent?.text ?? ""
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

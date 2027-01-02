@@ -33,9 +33,19 @@ struct CeciliasNotesMacApp: App {
         #endif
     }
 
+    @ViewBuilder private var macContent: some View {
+        let _ = storageService
+        if let problem = StorageService.launchProblem {
+            StorageProblemView(problem: problem)
+        } else {
+            MacRootView(showOnboarding: $showOnboarding)
+        }
+    }
+
     var body: some Scene {
         WindowGroup(id: MacWindowFocus.librarySceneID) {
-            MacRootView(showOnboarding: $showOnboarding)
+            macContent
+                .lowStorageBanner()
                 .background(MacWindowTag(identifier: "library-main"))
                 .environmentObject(storageService)
                 .environmentObject(cloudSync)

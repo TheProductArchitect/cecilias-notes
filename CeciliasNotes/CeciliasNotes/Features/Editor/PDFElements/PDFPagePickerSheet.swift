@@ -66,6 +66,8 @@ struct PDFPagePickerSheet: View {
 
     @State private var document: PDFDocument?
     @State private var pageCount: Int = 0
+    /// Why the file can't be shown.
+    @State private var problem: String?
     @State private var selectedPages: [Int] = []
     @State private var jumpToInput: String = "1"
     @State private var jumpError: String?
@@ -81,6 +83,8 @@ struct PDFPagePickerSheet: View {
     /// first appear.
     @State private var librarySubjectId: UUID?
     @State private var libraryNotebookId: UUID?
+
+    static let lockedMessage = "This PDF is locked with a password. Save a copy without the password and try again."
 
     private let thumbnailSize = CGSize(width: 110, height: 140)
     private let columns: [GridItem] = Array(
@@ -566,10 +570,12 @@ struct PDFPagePickerSheet: View {
     private var placeholder: some View {
         VStack(spacing: CeciliasNotes.Spacing.md) {
             Spacer()
-            ProgressView()
-            Text("Opening PDF…")
+            if problem == nil { ProgressView() }
+            Text(problem ?? "Opening PDF…")
                 .font(.ceciliasNotesCaption)
                 .foregroundStyle(theme.foregroundSubtle)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, CeciliasNotes.Spacing.lg)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -592,7 +598,11 @@ struct PDFPagePickerSheet: View {
         }.value
 
         await MainActor.run {
-            if let loaded {
+            if loaded?.document.isLocked == true {
+                problem = Self.lockedMessage
+            } else if loaded == nil || loaded?.pageCount == 0 {
+                problem = "This PDF can't be opened. The file may be damaged."
+            } else if let loaded {
                 self.document = loaded.document
                 self.pageCount = loaded.pageCount
             }

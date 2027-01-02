@@ -37,6 +37,12 @@ enum QuizGenerationDiagnostic: String, Codable {
     /// availability lost mid-flight, etc.
     case aiReturnedEmpty
 
+    /// Asked the assistant on the Mac, which hasn't answered yet.
+    case waitingForMac
+
+    /// The Mac is reached through iCloud, which isn't available.
+    case macNeedsICloud
+
     /// Catch-all when the generator returns empty but the inputs
     /// looked OK — surfaces a softer copy than the structured
     /// case while still being honest the run failed.
@@ -56,6 +62,10 @@ enum QuizGenerationDiagnostic: String, Codable {
             return "quiz generation needs apple intelligence or mcp. turn on apple intelligence in settings → intelligence, or connect mcp on your mac."
         case .aiReturnedEmpty:
             return "apple intelligence couldn't build questions from these notes — the model returned nothing. try a different scope or add more content, then regenerate."
+        case .waitingForMac:
+            return "your mac hasn't answered yet. the questions will appear here when it does."
+        case .macNeedsICloud:
+            return "asking your mac needs icloud, which isn't available right now. everything else keeps working. sign in to icloud, or turn on apple intelligence, then try again."
         case .unknown:
             return "couldn't build any questions from these notes. try a different scope or add more content."
         }
