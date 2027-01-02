@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import SwiftData
 import UIKit
@@ -77,6 +78,61 @@ final class EditorCapturePipelineTests: XCTestCase {
     }
 
     // MARK: - Page overflow (typed text)
+
+    /// A whole book in one text box: quick, and every word still on a page.
+    func test_bookInOneTextBox_isSpreadOverPagesQuickly() throws {
+        let storage = StorageService.shared
+        let notebook = try storage.createNotebook(
+            title: "Book", subjectId: nil, coverColorHex: "#000000",
+            coverTexture: .linen, pageSize: .a4, template: .blank
+        )
+        let page = try XCTUnwrap(storage.fetchPages(in: notebook).first)
+        let book = (0..<40_000).map { "word\($0)" }.joined(separator: " ")
+        XCTAssertGreaterThan(book.count, 350_000)
+        let element = PageElement(
+            pageId: page.id, notebookId: notebook.id, kind: .text,
+            normalizedX: 0.1, normalizedY: 0.08, normalizedWidth: 0.8, normalizedHeight: 0.5, zIndex: 1
+        )
+        let content = TextContent(text: book, source: .typed, size: .body)
+        element.textContent = content
+        storage.context.insert(element)
+        try storage.context.save()
+
+        // Shown on its page, as when the notebook opens.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 794, height: 1123))
+        let opening = Date()
+        window.rootViewController = UIHostingController(rootView: TextElementView(
+            element: element, content: content, pageSize: page.pageSize.pointSize,
+            isSelected: .constant(false), isEditing: .constant(false)
+        ))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        window.layoutIfNeeded()
+        let opened = Date().timeIntervalSince(opening) - 0.5
+        window.isHidden = true
+        window.rootViewController = nil
+        print("CN-BOOK opened in \(opened) s")
+        XCTAssertLessThan(opened, 2)
+
+        let start = Date()
+        XCTAssertTrue(TextElementSplitter.splitIfNeeded(
+            element: element, content: content, pageInkColor: .label,
+            pageSize: page.pageSize.pointSize, originY: 90
+        ))
+        let took = Date().timeIntervalSince(start)
+        print("CN-BOOK \(took) s over \(storage.fetchPages(in: notebook).count) pages")
+        XCTAssertLessThan(took, 5)
+
+        let notebookId = notebook.id
+        let elements = try storage.context.fetch(FetchDescriptor<PageElement>(
+            predicate: #Predicate { $0.notebookId == notebookId && $0.deletedAt == nil }
+        ))
+        let words = storage.fetchPages(in: notebook).sorted { $0.pageNumber < $1.pageNumber }.flatMap { page in
+            elements.filter { $0.pageId == page.id }.flatMap { ($0.textContent?.text ?? "").split(separator: " ") }
+        }
+        XCTAssertEqual(words, book.split(separator: " "))
+    }
 
     func test_textElementSplitter_movesOverflowToNextPage() throws {
         let storage = StorageService.shared

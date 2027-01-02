@@ -118,7 +118,7 @@ struct TextElementView: View {
                 context: nil
             ).height)
         } else {
-            measured = ceil(attributed.boundingRect(
+            measured = ceil(TextElementSplitter.start(of: attributed).boundingRect(
                 with: CGSize(width: cw, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
                 context: nil

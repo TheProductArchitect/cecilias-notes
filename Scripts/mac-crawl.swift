@@ -55,7 +55,7 @@ func launch() {
     // the user is busy elsewhere; without that the app opens no window.
     for attempt in 1...6 {
         launchOnce()
-        if let wins = attr(appEl, kAXWindowsAttribute) as? [AXUIElement], !wins.isEmpty { return }
+        if !windows().isEmpty { return }
         log(["event": "noWindowAfterLaunch", "attempt": attempt])
     }
 }
@@ -81,7 +81,7 @@ func launchOnce() {
     let end = Date().addingTimeInterval(12)
     while Date() < end {
         Thread.sleep(forTimeInterval: 1)
-        if let wins = attr(appEl, kAXWindowsAttribute) as? [AXUIElement], !wins.isEmpty { break }
+        if !windows().isEmpty { break }
         NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows])
         AXUIElementSetAttributeValue(appEl, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
@@ -105,6 +105,13 @@ func responsive() -> Bool {
 }
 
 // MARK: AX helpers
+
+/// The app's windows. macOS lists none while another desktop is in front,
+/// but still hands out the main one.
+func windows() -> [AXUIElement] {
+    if let all = attr(appEl, kAXWindowsAttribute) as? [AXUIElement], !all.isEmpty { return all }
+    return [kAXFocusedWindowAttribute, kAXMainWindowAttribute].compactMap { attr(appEl, $0) }.prefix(1).map { $0 as! AXUIElement }
+}
 
 func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
     var v: AnyObject?
@@ -201,6 +208,9 @@ func snapshot() -> (nodes: [Node], state: Int) {
         for c in children { walk(c, depth: depth + 1, menuBar: isMenuBar, skipSubtree: false) }
     }
     walk(appEl, depth: 0, menuBar: false, skipSubtree: false)
+    if ((attr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []).isEmpty {
+        windows().forEach { walk($0, depth: 1, menuBar: false, skipSubtree: false) }
+    }
     return (out, hasher.finalize())
 }
 func keys() -> Set<String> { Set(snapshot().nodes.map(\.key)) }

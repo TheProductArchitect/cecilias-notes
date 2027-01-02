@@ -158,6 +158,7 @@ extension RoughUITests {
             let choice = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", "Template \(name)")).firstMatch
             XCTAssertTrue(choice.exists, "\(name) is offered"); guard choice.exists else { continue }
             reach(choice)
+            if isPhone { for _ in 0..<2 { app.swipeDown(velocity: .fast) } }
             closeSheet(); sleep(1); shot("paper-\(name)")
             let now = look(0.5); XCTAssertNotEqual(now, previous, "\(name) looks different"); previous = now
             reopenSheet()

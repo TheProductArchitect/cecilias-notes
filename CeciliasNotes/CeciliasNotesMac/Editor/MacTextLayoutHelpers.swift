@@ -36,6 +36,9 @@ enum MacPageAutoAdd {
 
 @MainActor
 enum MacTextElementSplitter {
+
+    /// More than any page can show.
+    private static let mostOnAPage = 24_000
     private static let bottomPadding: CGFloat = 6
 
     /// Outcome of an overflow split. `overflowStartUTF16` is the UTF-16
@@ -62,13 +65,15 @@ enum MacTextElementSplitter {
         let contentBottom = MacPageElementReflow.contentBottomPoints(pageId: element.pageId)
         let availableHeight = max(40, contentBottom - originY - bottomPadding)
 
-        let measured = ceil(attributed.boundingRect(
+        // Never lay out a whole book to see where its first page ends.
+        let start = attributed.attributedSubstring(from: NSRange(location: 0, length: min(attributed.length, mostOnAPage)))
+        let measured = ceil(start.boundingRect(
             with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             context: nil
         ).height)
 
-        guard measured > availableHeight else { return nil }
+        guard attributed.length > mostOnAPage || measured > availableHeight else { return nil }
 
         let splitIndex = findSplitIndex(
             attributed: attributed,
@@ -214,7 +219,7 @@ enum MacTextElementSplitter {
         available: CGFloat
     ) -> Int {
         var lo = 1
-        var hi = attributed.length
+        var hi = min(attributed.length, mostOnAPage)
         var best = 0
         while lo <= hi {
             let mid = (lo + hi) / 2

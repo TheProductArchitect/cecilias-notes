@@ -23,6 +23,11 @@ struct TextEditorRepresentable: UIViewRepresentable {
     let textColor: UIColor
     let controller: RichTextController
 
+    /// All of it to edit, otherwise only as much as a page has room for.
+    private var shown: NSAttributedString {
+        isEditing ? attributed : TextElementSplitter.start(of: attributed)
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
@@ -43,7 +48,7 @@ struct TextEditorRepresentable: UIViewRepresentable {
         tv.alwaysBounceVertical      = false
         tv.alwaysBounceHorizontal    = false
         tv.tintColor                 = textColor
-        tv.attributedText = attributed
+        tv.attributedText = shown
         // typingAttributes must be set *after* attributedText —
         // UIKit clears typingAttributes when attributedText is
         // assigned, so seeding earlier would be wiped out.
@@ -67,8 +72,9 @@ struct TextEditorRepresentable: UIViewRepresentable {
         // mutations and only when not first responder — exact same
         // reasoning as the plain-text predecessor: re-assigning while
         // editing would cancel in-flight dictation/typing.
-        if !tv.isFirstResponder, !attributed.isEqual(to: tv.attributedText) {
-            tv.attributedText = attributed
+        let shown = shown
+        if !tv.isFirstResponder, !shown.isEqual(to: tv.attributedText) {
+            tv.attributedText = shown
         }
         // Keep the default ink + tint colour current with the theme.
         if tv.tintColor != textColor {

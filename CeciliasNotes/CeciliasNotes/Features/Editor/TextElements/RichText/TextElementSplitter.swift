@@ -52,38 +52,12 @@ enum TextElementSplitter {
         let contentWidth = max(40, pageSize.width - 2 * pageMargin)
         let availableHeight = max(40, pageSize.height - originY - bottomPadding)
 
-        let measured = ceil(attributed.boundingRect(
-            with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        ).height)
-
-        guard measured > availableHeight else { return false }
-
-        let splitIndex = findSplitIndex(
-            attributed: attributed,
-            width: contentWidth,
-            available: availableHeight
-        )
-        guard splitIndex > 0, splitIndex < attributed.length else { return false }
-
-        // Snap to the nearest preceding paragraph or whitespace
-        // boundary so we don't slice a word in half.
-        let snapped = snapToBoundary(attributed.string, near: splitIndex)
+        guard !fits(attributed, width: contentWidth, available: availableHeight) else { return false }
+        let snapped = fitting(attributed, width: contentWidth, available: availableHeight)
         guard snapped > 0, snapped < attributed.length else { return false }
 
         let fit = attributed.attributedSubstring(from: NSRange(location: 0, length: snapped))
-        // Drop the leading newline / whitespace from the overflow so
-        // the continuation block doesn't start with a blank line.
-        var overflowStart = snapped
-        let chars = Array(attributed.string)
-        while overflowStart < chars.count, (chars[overflowStart] == "\n" || chars[overflowStart] == " ") {
-            overflowStart += 1
-        }
-        guard overflowStart < attributed.length else { return false }
-        let overflow = attributed.attributedSubstring(
-            from: NSRange(location: overflowStart, length: attributed.length - overflowStart)
-        )
+        guard let overflow = rest(of: attributed, after: snapped) else { return false }
 
         // Persist the fit-portion back into the current row.
         commit(attributed: fit, into: content)
@@ -179,25 +153,46 @@ enum TextElementSplitter {
             openY = min(0.95, max(textElementTopInset, lowestBottom + 0.01))
         }
 
-        let element = PageElement(
-            id: UUID(),
-            pageId: nextPage.id,
-            notebookId: notebookId,
-            kind: .text,
-            normalizedX: (1 - textElementWidth) / 2,
-            normalizedY: openY,
-            normalizedWidth: textElementWidth,
-            normalizedHeight: textElementInitialHeight,
-            zIndex: (existingOnNext.map(\.zIndex).max() ?? 0) + 1
-        )
-        let content = TextContent(
-            text: overflow.string,
-            source: .typed,
-            size: .body,
-            attributedTextData: NoteTextCodec.encode(overflow)
-        )
-        element.textContent = content
-        context.insert(element)
+        // As many more pages as it takes, so that nothing is left out of
+        // sight below the last one.
+        let pageSize = nextPage.pageSize.pointSize, newPageSize = notebook.pageSize.pointSize
+        func room(_ size: CGSize, from top: Double) -> (CGFloat, CGFloat) {
+            (max(40, size.width - 64), max(40, size.height * (1 - top) - bottomPadding))
+        }
+        var chunks: [NSAttributedString] = [], left: NSAttributedString? = overflow
+        while let text = left {
+            let (width, available) = chunks.isEmpty ? room(pageSize, from: openY) : room(newPageSize, from: textElementTopInset)
+            let end = fits(text, width: width, available: available) ? text.length : fitting(text, width: width, available: available)
+            guard end > 0, end < text.length else { chunks.append(text); break }
+            chunks.append(text.attributedSubstring(from: NSRange(location: 0, length: end)))
+            left = rest(of: text, after: end)
+        }
+        let more = (try? storage.createPages(
+            chunks.count - 1, in: notebook, after: nextPage.pageNumber,
+            pageSize: notebook.pageSize, backgroundTemplate: notebook.defaultTemplate
+        )) ?? []
+        if more.count < chunks.count - 1 { chunks = [overflow] }
+        for (index, chunk) in chunks.enumerated() {
+            let page = index == 0 ? nextPage : more[index - 1]
+            let element = PageElement(
+                id: UUID(),
+                pageId: page.id,
+                notebookId: notebookId,
+                kind: .text,
+                normalizedX: (1 - textElementWidth) / 2,
+                normalizedY: index == 0 ? openY : textElementTopInset,
+                normalizedWidth: textElementWidth,
+                normalizedHeight: textElementInitialHeight,
+                zIndex: index == 0 ? (existingOnNext.map(\.zIndex).max() ?? 0) + 1 : 1
+            )
+            element.textContent = TextContent(
+                text: chunk.string,
+                source: .typed,
+                size: .body,
+                attributedTextData: NoteTextCodec.encode(chunk)
+            )
+            context.insert(element)
+        }
         do {
             try context.save()
         } catch {
@@ -218,53 +213,59 @@ enum TextElementSplitter {
         NotificationCenter.default.post(name: .textElementsChanged, object: nil)
     }
 
-    // MARK: - Split index search
+    // MARK: - What fits
 
-    /// Largest character count `n` such that `attributed[0..<n]`
-    /// wraps to a height that fits within `available`. Binary search
-    /// keeps this cheap even for long blocks.
-    private static func findSplitIndex(
-        attributed: NSAttributedString,
-        width: CGFloat,
-        available: CGFloat
-    ) -> Int {
-        var lo = 1
-        var hi = attributed.length
-        var best = 0
+    /// More than any page can show. Laying out a book to find where its
+    /// first page ends froze the app.
+    static let mostOnAPage = 24_000
+
+    static func start(of text: NSAttributedString) -> NSAttributedString {
+        guard text.length > mostOnAPage else { return text }
+        let end = (text.string as NSString).rangeOfComposedCharacterSequence(at: mostOnAPage).location
+        return text.attributedSubstring(from: NSRange(location: 0, length: end))
+    }
+
+    private static func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
+        ceil(start(of: text).boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        ).height)
+    }
+
+    private static func fits(_ text: NSAttributedString, width: CGFloat, available: CGFloat) -> Bool {
+        text.length <= mostOnAPage && height(of: text, width: width) <= available
+    }
+
+    /// How much of the text fits, ending between paragraphs or words.
+    private static func fitting(_ text: NSAttributedString, width: CGFloat, available: CGFloat) -> Int {
+        var lo = 1, hi = min(text.length, mostOnAPage), best = 0
         while lo <= hi {
             let mid = (lo + hi) / 2
-            let prefix = attributed.attributedSubstring(from: NSRange(location: 0, length: mid))
-            let h = ceil(prefix.boundingRect(
-                with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                context: nil
-            ).height)
-            if h <= available {
+            if height(of: text.attributedSubstring(from: NSRange(location: 0, length: mid)), width: width) <= available {
                 best = mid
                 lo = mid + 1
             } else {
                 hi = mid - 1
             }
         }
-        return best
+        guard best > 0, best < text.length else { return best }
+        let words = text.string as NSString
+        let near = NSRange(location: max(0, best - 120), length: best - max(0, best - 120))
+        for gaps in [CharacterSet.newlines, .whitespaces] {
+            let gap = words.rangeOfCharacter(from: gaps, options: .backwards, range: near)
+            if gap.location != NSNotFound { return gap.upperBound }
+        }
+        return words.rangeOfComposedCharacterSequence(at: best).location
     }
 
-    /// Snap a character index backward to the nearest paragraph
-    /// boundary (newline) or, failing that, the nearest whitespace.
-    /// Avoids splitting a word in half.
-    private static func snapToBoundary(_ s: String, near index: Int) -> Int {
-        let chars = Array(s)
-        let safeIdx = min(max(0, index), chars.count)
-        // Prefer a newline within the window of the last ~120 chars
-        // before `index`. Falling back to any whitespace, then to
-        // the raw index if neither is found.
-        let windowStart = max(0, safeIdx - 120)
-        if let nl = (windowStart..<safeIdx).reversed().first(where: { chars[$0] == "\n" }) {
-            return nl + 1   // split after the newline
-        }
-        if let ws = (windowStart..<safeIdx).reversed().first(where: { chars[$0].isWhitespace }) {
-            return ws + 1
-        }
-        return safeIdx
+    /// Without the blank space it would start with; nil when there is no more.
+    private static func rest(of text: NSAttributedString, after index: Int) -> NSAttributedString? {
+        let first = (text.string as NSString).rangeOfCharacter(
+            from: CharacterSet(charactersIn: " \n").inverted,
+            range: NSRange(location: index, length: text.length - index)
+        ).location
+        guard first != NSNotFound else { return nil }
+        return text.attributedSubstring(from: NSRange(location: first, length: text.length - first))
     }
 }

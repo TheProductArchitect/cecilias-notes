@@ -48,6 +48,7 @@ struct TextElementsOverlayView: View, Equatable {
         StorageService.shared.container.mainContext
     }
     @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
 
     /// Selection identity — UUID of the currently-selected element,
     /// nil for "nothing selected". Cleared when the user taps
@@ -351,12 +352,25 @@ struct TextElementsOverlayView: View, Equatable {
             get: { editingId == elementId },
             set: { newValue in
                 if newValue {
+                    spreadIfTooLong(elementId)
                     selectedId = elementId
                     editingId  = elementId
                 } else if editingId == elementId {
                     editingId = nil
                 }
             }
+        )
+    }
+
+    /// Typing in a text as long as a book freezes the app, so it goes on
+    /// to further pages before the keyboard opens.
+    private func spreadIfTooLong(_ elementId: UUID) {
+        guard let element = cachedElements.first(where: { $0.id == elementId }),
+              let content = element.textContent,
+              content.text.utf16.count > TextElementSplitter.mostOnAPage else { return }
+        TextElementSplitter.splitIfNeeded(
+            element: element, content: content, pageInkColor: UIColor(hex: colorScheme == .dark ? "#EDEDEB" : "#1C1C1A"),
+            pageSize: pageSize, originY: element.normalizedY * pageSize.height
         )
     }
 
@@ -398,12 +412,14 @@ struct TextElementsOverlayView: View, Equatable {
         // The text tool on iPad works the same way.
         if DeviceCapabilities.isPhoneIdiom || inputs.selectedTool.isTextMode {
             selectedId = element.id
+            spreadIfTooLong(element.id)
             editingId  = element.id
             return
         }
         if selectedId == element.id {
             // Second tap on an already-selected element → enter
             // edit mode (keyboard appears).
+            spreadIfTooLong(element.id)
             editingId = element.id
         } else {
             // First tap → select (no keyboard yet). Cursor mode
@@ -528,6 +544,7 @@ struct TextElementsOverlayView: View, Equatable {
 
         // Select + enter edit mode → keyboard appears.
         selectedId = element.id
+        spreadIfTooLong(element.id)
         editingId  = element.id
     }
 }
