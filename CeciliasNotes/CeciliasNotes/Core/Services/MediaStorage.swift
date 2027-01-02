@@ -317,6 +317,7 @@ enum MediaStorage {
             guard let uuid = UUID(uuidString: stem) else { continue }
             if !referencedIds.contains(uuid), isPastGracePeriod(fileURL) {
                 try? fm.removeItem(at: fileURL)
+                try? context.delete(model: ImageContent.self, where: #Predicate { $0.id == uuid })
                 for (hash, id) in index where id == uuid {
                     index.removeValue(forKey: hash)
                     indexChanged = true

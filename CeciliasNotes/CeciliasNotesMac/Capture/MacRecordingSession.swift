@@ -348,7 +348,7 @@ final class MacRecordingSession: ObservableObject {
         }
 
         for pageId in Set([ctx.pageId, anchorPageId, targetPageId]) {
-            MacPageElementReflow.packVerticalLayout(pageId: pageId)
+            MacPageElementReflow.makeRoom(onPage: pageId)
         }
         NotificationCenter.default.post(name: .textElementsChanged, object: nil)
         postScroll(to: targetPageId)
@@ -369,7 +369,7 @@ final class MacRecordingSession: ObservableObject {
             if singleBlock,
                let structured = await TranscriptStructurer.structureIfFaithful(fullTranscript) {
                 MacDictationFlowCommit.applyTextUpdate(elementId: firstElementId, text: structured)
-                MacPageElementReflow.packVerticalLayout(pageId: startPageId)
+                MacPageElementReflow.makeRoom(onPage: startPageId)
                 NotificationCenter.default.post(name: .textElementsChanged, object: nil)
             }
             MacMeetingSummary.generateIfWorthwhile(

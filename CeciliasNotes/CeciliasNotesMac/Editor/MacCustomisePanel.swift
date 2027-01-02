@@ -152,7 +152,7 @@ struct MacCustomisePanel: View {
             libraryVM.refresh()
         } label: {
             VStack(spacing: 4) {
-                MacTemplateBackground(template: template, theme: theme)
+                MacTemplateBackground(template: template, theme: theme, isThumbnail: true)
                     .frame(width: thumbSize.width, height: thumbSize.height)
                     .clipShape(RoundedRectangle(cornerRadius: 3))
                     .overlay(

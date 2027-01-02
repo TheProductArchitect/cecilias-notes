@@ -10,5 +10,6 @@ struct EditorPageOverlayInputs: Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.selectedTool.identity == rhs.selectedTool.identity
+            && lhs.selectedTool.currentShapeKind == rhs.selectedTool.currentShapeKind
     }
 }

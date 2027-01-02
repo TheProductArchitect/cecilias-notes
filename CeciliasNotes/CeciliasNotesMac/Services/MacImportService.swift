@@ -35,7 +35,7 @@ enum MacImportService {
         let aspect = Double(image.size.height) / max(1, Double(image.size.width))
         let normalisedHeight = min(0.85, targetWidth * aspect)
         let normalisedX = max(0, (1 - targetWidth) / 2)
-        let normalisedY = max(0, (1 - normalisedHeight) / 2)
+        let normalisedY = MacElementEditing.freeY(on: page, height: normalisedHeight, otherwise: max(0, (1 - normalisedHeight) / 2))
 
         let pid = page.id
         let descriptor = FetchDescriptor<PageElement>(

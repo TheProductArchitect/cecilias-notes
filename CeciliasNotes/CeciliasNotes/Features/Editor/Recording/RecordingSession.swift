@@ -205,6 +205,9 @@ final class RecordingSession: ObservableObject {
         let contentId = UUID()
         MediaStorage.ensureDirectoriesExist()
         let fileURL = MediaStorage.url(for: .audio, id: contentId)
+        #if DEBUG
+        if simulatedMic { Self.writeSimulatedSound(to: fileURL) }
+        #endif
         if !simulatedMic {
             do {
                 try await recorder.requestPermission()
@@ -493,6 +496,19 @@ final class RecordingSession: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Four seconds of a quiet tone, so a test can play back what it recorded.
+    private static func writeSimulatedSound(to url: URL) {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4 * 44_100) else { return }
+        buffer.frameLength = buffer.frameCapacity
+        for i in 0..<Int(buffer.frameLength) { buffer.floatChannelData?[0][i] = 0.01 * sin(Float(i) * 0.06) }
+        try? AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1,
+        ]).write(from: buffer)
+    }
+    #endif
+
     /// Safety valve against a wedged session bricking the editor.
     /// The `.recordingPanel` interaction lock (which makes the canvas
     /// non-interactive) is held for as long as `state.isRecording`.
@@ -516,6 +532,11 @@ final class RecordingSession: ObservableObject {
         do {
             result = try await recorder.stop()
         } catch {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-CNSimulatedMic") {
+                AudioElementCommit.finalizeVoiceNote(elementId: ctx.audioElementId, contentId: ctx.audioContentId, durationSeconds: 4)
+            }
+            #endif
             resetSession()
             return
         }

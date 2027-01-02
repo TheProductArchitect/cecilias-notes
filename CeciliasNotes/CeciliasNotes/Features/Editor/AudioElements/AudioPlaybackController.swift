@@ -13,7 +13,7 @@ import SwiftUI
 ///   • `load(url:)` is called when the element view appears.
 ///     Creates the AVAudioPlayer, reads `duration`, leaves
 ///     `isPlaying = false`.
-///   • `togglePlayPause()` starts/pauses; spins up a 10Hz timer to
+///   • `togglePlayPause(_:)` starts/pauses; spins up a 10Hz timer to
 ///     drive `currentTime` so the progress bar moves smoothly.
 ///   • `seek(to:)` jumps to a specific second.
 ///   • `pause()` is called from `onDisappear` so navigating away
@@ -29,6 +29,8 @@ final class AudioPlaybackController: NSObject, ObservableObject {
     @Published private(set) var isPlaying: Bool = false
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
+    /// Play was pressed and the sound hasn't reached this device yet.
+    @Published private(set) var isMissing = false
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
@@ -98,10 +100,10 @@ final class AudioPlaybackController: NSObject, ObservableObject {
         }
     }
 
-    func togglePlayPause() {
-        guard let player else {
-            return
-        }
+    func togglePlayPause(_ content: AudioContent) {
+        if (player?.duration ?? 0) <= 0, let url = content.resolvedFileURL() { load(url: url) }
+        isMissing = player == nil
+        guard let player else { return }
         if player.isPlaying {
             player.pause()
             stopTimer()
@@ -193,6 +195,7 @@ final class AudioPlaybackController: NSObject, ObservableObject {
     /// had just torn it down.
     /// Waits on the audio system, so call it off the main thread.
     nonisolated private static func configureAudioSession() async {
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         var firstCategoryOK = false
         do {
@@ -221,6 +224,7 @@ final class AudioPlaybackController: NSObject, ObservableObject {
             try session.setActive(true)
         } catch {
         }
+        #endif
     }
 }
 

@@ -94,10 +94,7 @@ final class MacEditorCapturePipelineTests: XCTestCase {
         storage.context.insert(element)
         try storage.context.save()
 
-        let originY = MacPageElementReflow.stackOriginPoints(
-            elementId: element.id,
-            pageId: page.id
-        )
+        let originY = MacPageElementReflow.top(of: element)
         let split = MacTextElementSplitter.splitIfNeeded(
             element: element,
             content: content,
@@ -108,40 +105,6 @@ final class MacEditorCapturePipelineTests: XCTestCase {
 
         let pages = storage.fetchPages(in: notebook)
         XCTAssertGreaterThanOrEqual(pages.count, 2)
-    }
-
-    func test_macPageElementReflow_stackOrigin_tracksPackedLayout() throws {
-        let storage = StorageService.shared
-        let notebook = try storage.createNotebook(
-            title: "Reflow",
-            subjectId: nil,
-            coverColorHex: "#000000",
-            coverTexture: .linen,
-            pageSize: .a4,
-            template: .blank
-        )
-        let page = try XCTUnwrap(storage.fetchPages(in: notebook).first)
-
-        let element = PageElement(
-            pageId: page.id,
-            notebookId: notebook.id,
-            kind: .text,
-            normalizedX: 0.1,
-            normalizedY: 0.5,
-            normalizedWidth: 0.8,
-            normalizedHeight: 0.1,
-            zIndex: 1
-        )
-        element.textContent = TextContent(text: "block one", source: .typed, size: .body)
-        storage.context.insert(element)
-        try storage.context.save()
-
-        MacPageElementReflow.packVerticalLayout(pageId: page.id)
-        let origin = MacPageElementReflow.stackOriginPoints(
-            elementId: element.id,
-            pageId: page.id
-        )
-        XCTAssertEqual(origin, MacDocPageLayout.topMargin, accuracy: 2)
     }
 
     // MARK: - Dictation + audio

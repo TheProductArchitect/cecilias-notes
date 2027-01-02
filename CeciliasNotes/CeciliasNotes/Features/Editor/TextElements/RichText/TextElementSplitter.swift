@@ -106,13 +106,7 @@ enum TextElementSplitter {
     // MARK: - Persistence helpers
 
     private static func current(_ content: TextContent, ink: UIColor) -> NSAttributedString {
-        if let data = content.attributedTextData, !data.isEmpty,
-           let decoded = try? NSKeyedUnarchiver.unarchivedObject(
-            ofClass: NSAttributedString.self,
-            from: data
-           ) {
-            return decoded
-        }
+        if let decoded = NoteTextCodec.decode(content.attributedTextData, ink: ink) { return decoded }
         let attrs = RichTextController.defaultAttributes(ink: ink)
         return NSAttributedString(string: content.text, attributes: attrs)
     }
@@ -120,10 +114,7 @@ enum TextElementSplitter {
     private static func commit(attributed value: NSAttributedString, into content: TextContent) {
         let plain = value.string
         if content.text != plain { content.text = plain }
-        if let data = try? NSKeyedArchiver.archivedData(
-            withRootObject: value,
-            requiringSecureCoding: true
-        ), content.attributedTextData != data {
+        if let data = NoteTextCodec.encode(value), content.attributedTextData != data {
             content.attributedTextData = data
         }
         content.updatedAt = Date()
@@ -203,10 +194,7 @@ enum TextElementSplitter {
             text: overflow.string,
             source: .typed,
             size: .body,
-            attributedTextData: try? NSKeyedArchiver.archivedData(
-                withRootObject: overflow,
-                requiringSecureCoding: true
-            )
+            attributedTextData: NoteTextCodec.encode(overflow)
         )
         element.textContent = content
         context.insert(element)

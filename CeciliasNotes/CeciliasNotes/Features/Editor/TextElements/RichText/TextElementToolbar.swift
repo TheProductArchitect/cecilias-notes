@@ -219,6 +219,7 @@ struct TextElementToolbar: View {
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Default colour")
 
             ForEach(Array(swatches.enumerated()), id: \.offset) { _, color in
                 Button { controller.setForeground(color) } label: {
@@ -233,6 +234,8 @@ struct TextElementToolbar: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(color.accessibilityName)
+                .accessibilityAddTraits(isSelected(color) ? .isSelected : [])
             }
         }
     }

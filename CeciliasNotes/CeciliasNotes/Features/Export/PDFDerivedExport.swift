@@ -334,8 +334,11 @@ enum PDFDerivedExport {
                 bounds: rect, forType: .freeText, withProperties: nil
             )
             annotation.contents  = content.text
-            annotation.font      = UIFont.systemFont(ofSize: CGFloat(content.size.pointSize))
-            annotation.fontColor = .black
+            // An annotation has one style: the text's first.
+            let style = NoteTextCodec.decode(content.attributedTextData, ink: .black)
+                .flatMap { $0.length > 0 ? $0.attributes(at: 0, effectiveRange: nil) : nil }
+            annotation.font      = style?[.font] as? UIFont ?? .systemFont(ofSize: CGFloat(content.size.pointSize))
+            annotation.fontColor = style?[.foregroundColor] as? UIColor ?? .black
             annotation.color     = .clear
             pdfPage.addAnnotation(annotation)
         }

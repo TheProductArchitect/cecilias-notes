@@ -199,7 +199,6 @@
 				AudioElementsOverlayView.swift,
 				SeekSurface.swift,
 				AudioElementView.swift,
-				AudioPlaybackController.swift,
 			);
 			target = C0A1A0A12FAD100000000010 /* CeciliasNotesMac */;
 		};

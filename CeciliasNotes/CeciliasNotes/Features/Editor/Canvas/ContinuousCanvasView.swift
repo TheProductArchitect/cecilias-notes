@@ -2849,11 +2849,11 @@ struct ContinuousCanvasView: UIViewRepresentable {
         /// Every store-derived `canvas.drawing =` assignment goes through here.
         /// The delegate callback fires synchronously inside the
         /// setter, so the depth guard brackets it cleanly.
-        private func applyInk(_ drawing: PKDrawing, to canvas: PKCanvasView) {
+        private func applyInk(_ drawing: PKDrawing, to canvas: PKCanvasView, isUndo: Bool = false) {
             programmaticDrawingApplyDepth += 1
-            // PencilKit does not redraw a stroke when only its position
-            // changed (lasso moves and their undo), so clear it first.
-            if EditHistory.movesStrokes(from: canvas.drawing, to: drawing) {
+            // PencilKit does not redraw a stroke that only moved, or one
+            // just erased that comes back with undo, so clear it first.
+            if isUndo || EditHistory.movesStrokes(from: canvas.drawing, to: drawing) {
                 canvas.drawing = PKDrawing()
             }
             canvas.drawing = drawing
@@ -2889,7 +2889,7 @@ struct ContinuousCanvasView: UIViewRepresentable {
                   let canvas = hosts[i].canvasView else { return }
             hosts[i].strokeDecodeTask?.cancel()
             hosts[i].isDirty = false
-            applyInk(drawing, to: canvas)
+            applyInk(drawing, to: canvas, isUndo: true)
         }
 
         private func hideStrokes(_ indices: Set<Int>?, onPage pageId: UUID) {

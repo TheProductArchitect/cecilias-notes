@@ -47,6 +47,9 @@ struct PDFPageDataView: View {
                     .task(id: content.id) { await loadPreviewThenRender() }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: MediaSync.arrived)) { _ in
+            failed = false
+        }
     }
 
     private var placeholder: some View {

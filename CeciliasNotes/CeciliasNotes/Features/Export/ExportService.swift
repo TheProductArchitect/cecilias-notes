@@ -1118,12 +1118,7 @@ final class ExportService {
         for element in elements {
             guard let content = element.textContent else { continue }
             let attrStr: NSAttributedString
-            if let data = content.attributedTextData,
-               let decoded = try? NSAttributedString(
-                   data: data,
-                   options: [.documentType: NSAttributedString.DocumentType.rtfd],
-                   documentAttributes: nil
-               ) {
+            if let decoded = NoteTextCodec.decode(content.attributedTextData, ink: .black), decoded.string == content.text {
                 attrStr = decoded
             } else {
                 let font: UIFont
@@ -1136,7 +1131,7 @@ final class ExportService {
                     string: content.text,
                     attributes: [
                         .font: font,
-                        .foregroundColor: UIColor.label
+                        .foregroundColor: UIColor.black
                     ]
                 )
             }
@@ -1219,49 +1214,17 @@ final class ExportService {
                 ctx.translateBy(x: rect.minX, y: rect.minY)
             }
             let shapeRect = CGRect(origin: .zero, size: rect.size)
-            let stroke = UIColor(hex: content.strokeColorHex)
-            let fill = content.fillColorHex.map(UIColor.init(hex:))
-            ctx.setStrokeColor(stroke.cgColor)
-            ctx.setLineWidth(CGFloat(content.strokeWidth))
-            if let fill {
-                ctx.setFillColor(fill.cgColor)
-            }
-            switch content.shapeKind {
-            case .rectangle:
-                if fill != nil { ctx.fill(shapeRect) }
-                ctx.stroke(shapeRect)
-            case .roundedRectangle:
-                let path = CGPath(roundedRect: shapeRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
+            let path = ShapeKindPath.path(for: content.shapeKind, in: shapeRect).cgPath
+            if let hex = content.fillColorHex, !hex.isEmpty {
+                ctx.setFillColor(UIColor(hex: hex).withAlphaComponent(content.fillOpacity).cgColor)
                 ctx.addPath(path)
-                if fill != nil { ctx.fillPath() }
-                ctx.addPath(path)
-                ctx.strokePath()
-            case .ellipse:
-                if fill != nil { ctx.fillEllipse(in: shapeRect) }
-                ctx.strokeEllipse(in: shapeRect)
-            case .triangle:
-                ctx.move(to: CGPoint(x: shapeRect.midX, y: 0))
-                ctx.addLine(to: CGPoint(x: 0, y: shapeRect.height))
-                ctx.addLine(to: CGPoint(x: shapeRect.width, y: shapeRect.height))
-                ctx.closePath()
-                if fill != nil { ctx.fillPath() }
-                ctx.move(to: CGPoint(x: shapeRect.midX, y: 0))
-                ctx.addLine(to: CGPoint(x: 0, y: shapeRect.height))
-                ctx.addLine(to: CGPoint(x: shapeRect.width, y: shapeRect.height))
-                ctx.closePath()
-                ctx.strokePath()
-            case .line, .arrow:
-                ctx.move(to: CGPoint(x: 0, y: shapeRect.height / 2))
-                ctx.addLine(to: CGPoint(x: shapeRect.width, y: shapeRect.height / 2))
-                ctx.strokePath()
-            case .star, .heart, .callout:
-                // Decorative shapes use parametric SwiftUI paths
-                // on screen; the export draws a bounding ellipse
-                // as a reasonable approximation rather than
-                // re-implementing each parametric path here.
-                if fill != nil { ctx.fillEllipse(in: shapeRect) }
-                ctx.strokeEllipse(in: shapeRect)
+                ctx.fillPath()
             }
+            // No colour means the page's ink, and the paper here is light.
+            ctx.setStrokeColor((content.strokeColorHex.isEmpty ? .black : UIColor(hex: content.strokeColorHex)).cgColor)
+            ctx.setLineWidth(max(1, content.strokeWidth > 0 ? content.strokeWidth : 2))
+            ctx.addPath(path)
+            ctx.strokePath()
             ctx.restoreGState()
         }
     }
@@ -1283,13 +1246,13 @@ final class ExportService {
                 ctx.setFillColor(colour.cgColor)
                 ctx.fill(rect)
             case .underline:
-                ctx.setStrokeColor(UIColor.label.cgColor)
+                ctx.setStrokeColor(UIColor.black.cgColor)
                 ctx.setLineWidth(1.5)
                 ctx.move(to: CGPoint(x: rect.minX, y: rect.maxY))
                 ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
                 ctx.strokePath()
             case .strikethrough:
-                ctx.setStrokeColor(UIColor.label.cgColor)
+                ctx.setStrokeColor(UIColor.black.cgColor)
                 ctx.setLineWidth(1.5)
                 ctx.move(to: CGPoint(x: rect.minX, y: rect.midY))
                 ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))

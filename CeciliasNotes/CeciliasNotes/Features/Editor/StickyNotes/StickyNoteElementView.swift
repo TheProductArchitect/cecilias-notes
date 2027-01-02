@@ -338,6 +338,8 @@ struct StickyNoteElementView: View {
             )
             .contentShape(Circle())
             .onTapGesture { content.colorVariant = key }
+            .accessibilityLabel(key.capitalized)
+            .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
     }
 
     // MARK: - Corner handles

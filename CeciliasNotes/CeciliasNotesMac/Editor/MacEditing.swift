@@ -58,6 +58,12 @@ enum MacElementEditing {
         try? context.save()
     }
 
+    /// Under what is on the page, if it fits.
+    static func freeY(on page: Page, height: Double, otherwise: Double) -> Double {
+        let open = MacDictationFlowCommit.openYOnPage(pageId: page.id, pageSize: page.pageSize.pointSize)
+        return open + height <= 0.95 ? open : otherwise
+    }
+
     static func insertShape(
         kind: ShapeKind,
         on page: Page,
@@ -75,7 +81,7 @@ enum MacElementEditing {
             notebookId: notebookId,
             kind: .shape,
             normalizedX: 0.30,
-            normalizedY: 0.30,
+            normalizedY: freeY(on: page, height: 0.22, otherwise: 0.30),
             normalizedWidth: 0.40,
             normalizedHeight: 0.22,
             zIndex: maxZ + 1
@@ -121,7 +127,7 @@ enum MacElementEditing {
             notebookId: notebookId,
             kind: .stickyNote,
             normalizedX: cx - halfW,
-            normalizedY: cy - halfH,
+            normalizedY: freeY(on: page, height: normH, otherwise: cy - halfH),
             normalizedWidth: normW,
             normalizedHeight: normH,
             zIndex: maxZ + 1

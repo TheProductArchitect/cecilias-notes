@@ -117,12 +117,9 @@ enum MacDictationFlowCommit {
             element.normalizedHeight = normH
         }
 
-        MacPageElementReflow.packVerticalLayout(pageId: element.pageId)
+        MacPageElementReflow.makeRoom(onPage: element.pageId)
         let pageWidth = pageSizeContentWidth(for: element) + 2 * MacDocPageLayout.horizontalMargin
-        let originY = MacPageElementReflow.stackOriginPoints(
-            elementId: element.id,
-            pageId: element.pageId
-        )
+        let originY = MacPageElementReflow.top(of: element)
         if let split = MacTextElementSplitter.splitIfNeeded(
             element: element,
             content: content,
@@ -156,7 +153,7 @@ enum MacDictationFlowCommit {
             predicate: #Predicate<PageElement> { $0.id == eid }
         )
         if let pageId = try? context.fetch(descriptor).first?.pageId {
-            MacPageElementReflow.packVerticalLayout(pageId: pageId)
+            MacPageElementReflow.makeRoom(onPage: pageId)
         }
     }
 

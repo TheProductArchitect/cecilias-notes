@@ -2,130 +2,112 @@ import PencilKit
 import SwiftData
 import SwiftUI
 
-/// Page-sized export snapshot — fixed bounds matching `page.pageSize`.
+/// One page as it is exported and printed: in page points, on light paper,
+/// with everything where it was placed.
 struct MacDocExportPageView: View {
     let page: Page
-    let notebook: Notebook
     let elements: [PageElement]
-    let displaySize: CGSize
+    let ink: Data?
+    /// PDF pages, drawn beforehand because that takes time.
+    let pdfPages: [UUID: NSImage]
 
-    @Environment(\.theme) private var theme
-    @EnvironmentObject private var storage: StorageService
+    private let theme = Theme.default
+    private var size: CGSize { page.pageSize.pointSize }
 
-    private var contentElements: [PageElement] {
-        elements.filter { $0.kind != .stroke }
+    /// Lowest first; handwriting goes over pictures and under text.
+    private func layer(_ kinds: [ElementKind]) -> [PageElement] {
+        kinds.flatMap { kind in elements.filter { $0.kind == kind }.sorted { $0.zIndex < $1.zIndex } }
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             MacTemplateBackground(template: page.backgroundTemplate, theme: theme)
-                .frame(width: displaySize.width, height: displaySize.height)
-
-            ZStack(alignment: .topLeading) {
-                ForEach(contentElements) { element in
-                    let rect = elementRect(for: element)
-                    MacDocBlock(
-                        element: element,
-                        page: page,
-                        notebook: notebook,
-                        isEditing: false,
-                        isSelected: false,
-                        onBeginEdit: {},
-                        onEndEdit: {}
-                    )
-                    .frame(width: rect.width, alignment: .topLeading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .offset(x: rect.minX, y: rect.minY)
-                }
-
-                if let strokeElement = elements.first(where: { $0.kind == .stroke }) {
-                    MacDocExportStrokeBlock(element: strokeElement)
-                        .frame(maxWidth: displaySize.width - 32)
-                        .padding(.horizontal, 16)
-                        .padding(.top, displaySize.height * 0.55)
-                } else if pageHasHandwriting {
-                    MacDocExportLegacyStrokeBlock(page: page)
-                        .frame(maxWidth: displaySize.width - 32)
-                        .padding(.horizontal, 16)
-                        .padding(.top, displaySize.height * 0.55)
-                }
+            ForEach(layer([.pdfPage, .image, .highlight])) { placed($0) }
+            if let ink, let drawing = try? PKDrawing(data: ink) {
+                Image(nsImage: drawing.image(from: CGRect(origin: .zero, size: size), scale: 2, onDarkPaper: false))
+                    .resizable()
+                    .frame(width: size.width, height: size.height)
             }
-            .frame(width: displaySize.width, height: displaySize.height, alignment: .topLeading)
-            .clipped()
+            ForEach(layer([.shape, .stickyNote, .text, .audio])) { placed($0) }
         }
-        .frame(width: displaySize.width, height: displaySize.height)
-        .background(theme.background)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .clipped()
+        .environment(\.colorScheme, .light)
     }
 
-    private func elementRect(for element: PageElement) -> CGRect {
-        let w = displaySize.width
-        var rect = CGRect(
-            x: element.normalizedX * w,
-            y: element.normalizedY * displaySize.height,
-            width: max(24, element.normalizedWidth * w),
-            height: max(20, element.normalizedHeight * displaySize.height)
-        )
+    private func placed(_ element: PageElement) -> some View {
+        let rect = frame(of: element)
+        return block(element, size: rect.size)
+            .frame(width: rect.width, height: rect.height, alignment: .topLeading)
+            .rotationEffect(.radians(element.rotation))
+            .offset(x: rect.minX, y: rect.minY)
+    }
+
+    private func frame(of element: PageElement) -> CGRect {
+        var x = element.normalizedX, y = element.normalizedY, width = element.normalizedWidth, height = element.normalizedHeight
+        if let mark = element.highlightContent {
+            (x, y, width, height) = (mark.rectOriginX, mark.rectOriginY, mark.rectWidth, mark.rectHeight)
+        }
         if element.kind == .text {
-            let margin = MacDocPageLayout.horizontalMargin
-            let contentWidth = max(40, w - 2 * margin)
-            let originY = max(0, min(displaySize.height - 20, element.normalizedY * displaySize.height))
-            return CGRect(
-                x: margin,
-                y: originY,
-                width: contentWidth,
-                height: max(20, rect.height)
-            )
+            x = MacDocPageLayout.normalizedHorizontalMargin(pageWidth: size.width)
+            width = MacDocPageLayout.normalizedContentWidth(pageWidth: size.width)
         }
-        return rect
+        return CGRect(x: x * size.width, y: y * size.height, width: max(1, width * size.width), height: max(1, height * size.height))
     }
 
-    private var pageHasHandwriting: Bool {
-        if elements.contains(where: { $0.kind == .stroke }) { return false }
-        guard let data = storage.strokeData(for: page), !data.isEmpty else { return false }
-        return (try? PKDrawing(data: data))?.bounds.isEmpty == false
-    }
-}
-
-struct MacDocExportStrokeBlock: View {
-    let element: PageElement
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        if let image = renderedImage {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: 420, alignment: .leading)
-        }
-    }
-
-    private var renderedImage: NSImage? {
-        guard let data = element.strokeContent?.strokeData,
-              !data.isEmpty,
-              let drawing = try? PKDrawing(data: data),
-              !drawing.bounds.isEmpty else { return nil }
-        return drawing.image(from: drawing.bounds, scale: 2, onDarkPaper: theme.interfaceStyle == .dark)
-    }
-}
-
-struct MacDocExportLegacyStrokeBlock: View {
-    let page: Page
-    @Environment(\.theme) private var theme
-    @EnvironmentObject private var storage: StorageService
-
-    var body: some View {
-        if let image = renderedImage {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: 420, alignment: .leading)
+    @ViewBuilder
+    private func block(_ element: PageElement, size: CGSize) -> some View {
+        switch element.kind {
+        case .text:
+            if let content = element.textContent { textImage(content, width: size.width) }
+        case .stickyNote:
+            if let note = element.stickyNoteContent {
+                Text(note.text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color(white: 0.15))
+                    .padding(8)
+                    .frame(width: size.width, height: size.height, alignment: .topLeading)
+                    .background(theme.stickyNotePalette[note.colorVariant] ?? .yellow)
+            }
+        case .image:
+            if let content = element.imageContent, let image = MacImageCropMath.image(for: content) {
+                Image(nsImage: image).resizable()
+            }
+        case .pdfPage:
+            if let image = pdfPages[element.id] { Image(nsImage: image).resizable() }
+        case .shape:
+            if let content = element.shapeContent { MacDocShapePreview(content: content).environment(\.theme, theme) }
+        case .highlight:
+            if let mark = element.highlightContent { highlight(mark, size: size) }
+        case .audio:
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "waveform").foregroundStyle(theme.accent)
+                Text(element.audioContent?.transcript ?? "").font(.system(size: 9)).foregroundStyle(theme.foregroundMuted)
+            }
+        case .stroke:
+            EmptyView()
         }
     }
 
-    private var renderedImage: NSImage? {
-        guard let data = storage.strokeData(for: page),
-              let drawing = try? PKDrawing(data: data),
-              !drawing.bounds.isEmpty else { return nil }
-        return drawing.image(from: drawing.bounds, scale: 2, onDarkPaper: theme.interfaceStyle == .dark)
+    /// Drawn by AppKit, which keeps every style; an `NSView` cannot be exported.
+    private func textImage(_ content: TextContent, width: CGFloat) -> some View {
+        let text = NoteTextCodec.decode(content.attributedTextData, ink: .black).flatMap { $0.string == content.text ? $0 : nil }
+            ?? NSAttributedString(string: content.text, attributes: [.font: NSFont.systemFont(ofSize: content.size.pointSize), .foregroundColor: NSColor.black])
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        let height = ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: options).height)
+        let image = NSImage(size: CGSize(width: width, height: max(1, height)), flipped: true) { rect in
+            text.draw(with: rect, options: options)
+            return true
+        }
+        return Image(nsImage: image).fixedSize()
+    }
+
+    @ViewBuilder
+    private func highlight(_ mark: HighlightContent, size: CGSize) -> some View {
+        switch mark.style {
+        case .highlight: (theme.stickyNotePalette[mark.colorVariant] ?? .yellow).opacity(0.4)
+        case .underline: Color.black.frame(height: 1.5).frame(maxHeight: .infinity, alignment: .bottom)
+        case .strikethrough: Color.black.frame(height: 1.5).frame(maxHeight: .infinity, alignment: .center)
+        }
     }
 }

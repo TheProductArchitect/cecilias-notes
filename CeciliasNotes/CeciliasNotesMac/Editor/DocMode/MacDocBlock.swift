@@ -18,8 +18,6 @@ struct MacDocBlock: View {
     var onSelect: () -> Void = {}
     var onWritingBegan: () -> Void = {}
     var pageDisplayHeight: CGFloat = 792
-    var stackTopOffset: CGFloat = 40
-    var maxBlockHeight: CGFloat = 600
 
     @Environment(\.theme) private var theme
     @EnvironmentObject private var storage: StorageService
@@ -62,8 +60,6 @@ struct MacDocBlock: View {
             notebook: notebook,
             page: page,
             pageDisplayHeight: pageDisplayHeight,
-            stackTopOffset: stackTopOffset,
-            maxBlockHeight: maxBlockHeight,
             isEditing: isEditing,
             isSelected: isSelected,
             onSelect: onSelect,
@@ -76,7 +72,7 @@ struct MacDocBlock: View {
     // MARK: - Sticky note (editable, tinted background)
 
     private var stickyBlock: some View {
-        let tint = stickyTint(element.stickyNoteContent?.colorVariant ?? "yellow")
+        let tint = theme.stickyNotePalette[element.stickyNoteContent?.colorVariant ?? "yellow"] ?? .yellow
         return HStack(alignment: .top, spacing: 12) {
             RoundedRectangle(cornerRadius: 2).fill(tint).frame(width: 2)
             MacDocStickyEditor(
@@ -87,7 +83,7 @@ struct MacDocBlock: View {
             )
         }
         .padding(12)
-        .background(tint.opacity(0.08))
+        .background(tint.opacity(0.3))
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .contentShape(Rectangle())
         .onTapGesture {
@@ -102,15 +98,12 @@ struct MacDocBlock: View {
 
     private var imageBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let content = element.imageContent, let image = docImage(for: content) {
+            if let content = element.imageContent, let image = MacImageCropMath.image(for: content) {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: 480, alignment: .leading)
+                    .frame(maxWidth: max(120, 680 * element.normalizedWidth), alignment: .leading)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .contextMenu {
-                        Button("Crop Image…") { isCroppingImage = true }
-                    }
             } else {
                 fallback("image unavailable", icon: "photo")
             }
@@ -127,13 +120,6 @@ struct MacDocBlock: View {
                 .environmentObject(storage)
             }
         }
-    }
-
-    private func docImage(for content: ImageContent) -> NSImage? {
-        let url = MediaStorage.url(for: .images, id: content.id, fileExtension: content.fileFormat)
-        guard let raw = content.imageData.flatMap({ PlatformImageFactory.from(data: $0) })
-                ?? NSImage(contentsOf: url) else { return nil }
-        return MacImageCropMath.applyCrop(to: raw, content: content)
     }
 
     // MARK: - Ink / shapes (read-only inline)
@@ -155,10 +141,14 @@ struct MacDocBlock: View {
     private var shapeBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let content = element.shapeContent {
-                let aspect = max(0.25, element.normalizedWidth / max(0.1, element.normalizedHeight))
-                let width = min(520, 720 * element.normalizedWidth)
+                // The size it was drawn at, in this page's scale.
+                let paper = page.pageSize.pointSize
+                let width = min(520, 680 * element.normalizedWidth)
+                let points = CGSize(width: paper.width * element.normalizedWidth, height: paper.height * element.normalizedHeight)
                 MacDocShapePreview(content: content)
-                    .frame(width: width, height: width / aspect)
+                    .frame(width: max(1, width), height: max(1, width * points.height / max(1, points.width)))
+                    .padding(CGFloat(content.strokeWidth) / 2)
+                    .frame(minHeight: 24)
             } else {
                 inkPlaceholder
             }
@@ -247,8 +237,21 @@ struct MacDocBlock: View {
 
     @ViewBuilder
     private var blockContextMenu: some View {
+        if element.kind == .image, element.imageContent != nil {
+            Button("Crop Image…") { isCroppingImage = true }
+        }
         Button("Delete Block", role: .destructive) {
             MacElementEditing.softDelete(element, context: storage.context)
+        }
+        if let note = element.stickyNoteContent {
+            Picker("Colour", selection: Binding(get: { note.colorVariant }, set: { colour in
+                note.colorVariant = colour
+                element.updatedAt = Date()
+                try? storage.context.save()
+                NotebookOriginRecorder.markNotebookModified(notebookId: element.notebookId, context: storage.context)
+            })) {
+                ForEach(["yellow", "pink", "blue", "green"], id: \.self) { Text($0.capitalized) }
+            }
         }
         if element.kind == .text || element.kind == .stickyNote {
             Button("Ask AI about this") {
@@ -258,16 +261,6 @@ struct MacDocBlock: View {
                     userInfo: ["elementId": element.id]
                 )
             }
-        }
-    }
-
-    private func stickyTint(_ variant: String) -> Color {
-        switch variant.lowercased() {
-        case "pink":   return Color(red: 0.98, green: 0.72, blue: 0.75)
-        case "blue":   return Color(red: 0.68, green: 0.80, blue: 0.95)
-        case "green":  return Color(red: 0.72, green: 0.87, blue: 0.72)
-        case "orange": return Color(red: 0.98, green: 0.78, blue: 0.55)
-        default:       return Color(red: 0.98, green: 0.91, blue: 0.55)
         }
     }
 
@@ -302,7 +295,8 @@ private struct MacRecordingClock<Content: View>: View {
 
 private struct MacDocAudioBlock: View {
     let element: PageElement
-    @StateObject private var player = MacAudioPlayer()
+    @StateObject private var player = AudioPlaybackController()
+    @State private var scrub: Double?
     @ObservedObject private var session = MacRecordingSession.shared
     @Environment(\.theme) private var theme
     @EnvironmentObject private var storage: StorageService
@@ -322,12 +316,17 @@ private struct MacDocAudioBlock: View {
                 }
             }
             .padding(.vertical, 4)
-            .onAppear { player.load(content: content) }
+            .onAppear { load(content) }
             .onDisappear { player.pause() }
             .onChange(of: content.durationSeconds) { _, _ in
-                player.reload(content: content)
+                load(content)
             }
         }
+    }
+
+    private func load(_ content: AudioContent) {
+        guard !isRecordingThis else { return }
+        player.load(url: content.fileURL)
     }
 
     private var recordingRow: some View {
@@ -357,7 +356,7 @@ private struct MacDocAudioBlock: View {
     private func playbackRow(content: AudioContent) -> some View {
         HStack(spacing: 10) {
             Button {
-                player.toggle(content: content)
+                player.togglePlayPause(content)
             } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 11, weight: .semibold))
@@ -368,7 +367,7 @@ private struct MacDocAudioBlock: View {
             .macEditorChromeButton()
             .accessibilityLabel(player.isPlaying ? "Pause audio" : "Play audio")
 
-            Text("\(format(player.currentTime)) / \(format(player.duration > 0 ? player.duration : content.durationSeconds))")
+            Text(player.isMissing ? "still syncing" : "\(format(player.currentTime)) / \(format(player.duration > 0 ? player.duration : content.durationSeconds))")
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundStyle(theme.recessiveTertiary)
 
@@ -381,7 +380,7 @@ private struct MacDocAudioBlock: View {
     private func progressTrack(content: AudioContent) -> some View {
         GeometryReader { geo in
             let total = player.duration > 0 ? player.duration : max(content.durationSeconds, 0.01)
-            let active = player.scrubPreview ?? player.currentTime
+            let active = scrub ?? player.currentTime
             let fraction = min(1, max(0, active / total))
             ZStack(alignment: .leading) {
                 Capsule().fill(theme.hairline).frame(height: 2)
@@ -395,13 +394,13 @@ private struct MacDocAudioBlock: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         let f = min(1, max(0, value.location.x / geo.size.width))
-                        player.scrubPreview = f * total
+                        scrub = f * total
                     }
                     .onEnded { _ in
-                        if let target = player.scrubPreview {
+                        if let target = scrub {
                             player.seek(to: target)
                         }
-                        player.scrubPreview = nil
+                        scrub = nil
                     }
             )
         }
@@ -421,8 +420,6 @@ private struct MacDocTextBlock: View {
     let notebook: Notebook
     let page: Page
     let pageDisplayHeight: CGFloat
-    let stackTopOffset: CGFloat
-    let maxBlockHeight: CGFloat
     let isEditing: Bool
     let isSelected: Bool
     let onSelect: () -> Void
@@ -454,15 +451,13 @@ private struct MacDocTextBlock: View {
                         modelContext: storage.context,
                         columnWidth: columnWidth,
                         pageDisplayHeight: pageDisplayHeight,
-                        stackTopOffset: stackTopOffset,
-                        maxBlockHeight: maxBlockHeight,
                         richTextController: richTextController,
                         onWritingBegan: onWritingBegan,
                         onEndEdit: onEndEdit
                     )
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    MacDocTextPreview(element: element, maxHeight: maxBlockHeight)
+                    MacDocTextPreview(element: element)
                         .overlay {
                             Color.clear
                                 .contentShape(Rectangle())
@@ -542,7 +537,6 @@ private struct MacDocInlineRecordingChrome: View {
 
 private struct MacDocTextPreview: View {
     @Bindable var element: PageElement
-    var maxHeight: CGFloat?
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -577,7 +571,6 @@ private struct MacDocTextPreview: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(maxHeight: maxHeight, alignment: .topLeading)
         .clipped()
         .allowsHitTesting(false)
     }
@@ -714,6 +707,7 @@ private struct MacDocPDFBlock: View {
     @Environment(\.theme) private var theme
     @State private var image: NSImage?
     @State private var failed = false
+    @State private var attempt = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -735,8 +729,16 @@ private struct MacDocPDFBlock: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 80)
-        .task(id: element.id) { await loadPDF() }
+        .aspectRatio(shape, contentMode: .fit)
+        .task(id: attempt) { await loadPDF() }
+        .onReceive(NotificationCenter.default.publisher(for: MediaSync.arrived)) { _ in
+            if failed { failed = false; attempt += 1 }
+        }
+    }
+
+    private var shape: CGFloat {
+        guard let content = element.pdfPageContent, content.originalPageWidth > 0, content.originalPageHeight > 0 else { return 1 }
+        return content.originalPageWidth / content.originalPageHeight
     }
 
     private func loadPDF() async {
@@ -758,15 +760,16 @@ private struct MacDocPDFBlock: View {
     }
 }
 
-private struct MacDocShapePreview: View {
+struct MacDocShapePreview: View {
     let content: ShapeContent
+    @Environment(\.theme) private var theme
 
     var body: some View {
         GeometryReader { geo in
             let path = ShapeKindPath.path(for: content.shapeKind, in: CGRect(origin: .zero, size: geo.size))
-            let strokeColor = MacElementPalette.color(fromHex: content.strokeColorHex)
+            let strokeColor = content.strokeColorHex.isEmpty ? theme.foreground : Color(hex: content.strokeColorHex)
             let fillColor = content.fillColorHex.map {
-                MacElementPalette.color(fromHex: $0).opacity(content.fillOpacity)
+                Color(hex: $0).opacity(content.fillOpacity)
             }
             ZStack {
                 path.fill(fillColor ?? .clear)
@@ -779,7 +782,6 @@ private struct MacDocShapePreview: View {
                 }
             }
         }
-        .aspectRatio(4 / 3, contentMode: .fit)
     }
 
     private var strokeStyle: StrokeStyle {

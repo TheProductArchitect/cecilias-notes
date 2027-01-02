@@ -5,10 +5,10 @@ import XCTest
 /// path of its share inbox in `/tmp/cn-chaos/<udid>.json`.
 @MainActor
 final class RoughUITests: XCTestCase {
-    private struct Setup: Decodable { var inbox: String; var args: [String]; var part: Int?; var parts: Int? }
-    private let app = XCUIApplication()
-    private var setup: Setup!
-    private var out = ""
+    struct Setup: Decodable { var inbox: String; var args: [String]; var part: Int?; var parts: Int? }
+    let app = XCUIApplication()
+    var setup: Setup!
+    var out = ""
 
     override func setUpWithError() throws {
         continueAfterFailure = true
@@ -20,15 +20,15 @@ final class RoughUITests: XCTestCase {
     }
     override func tearDown() async throws { XCUIDevice.shared.orientation = .portrait }
 
-    private func shot(_ name: String) {
+    func shot(_ name: String) {
         try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
     }
-    private func launch(_ root: String, _ extra: [String] = []) {
+    func launch(_ root: String, _ extra: [String] = []) {
         app.launchArguments = ["-CNHermeticRoot", root, "-app.onboarding.completed", "YES",
                                "-ceciliasnotes.resume.enabled", "NO"] + setup.args + extra
         app.launch()
     }
-    private func freshRoot(_ name: String) throws -> String {
+    func freshRoot(_ name: String) throws -> String {
         let root = "\(out)/root-\(name)"
         try? FileManager.default.removeItem(atPath: root)
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
@@ -192,7 +192,7 @@ final class RoughUITests: XCTestCase {
     }
 
     /// The pixels of a thin band across the page.
-    private func look(at y: Double) -> Data? {
+    func look(at y: Double) -> Data? {
         let image = app.screenshot().image, scale = image.scale
         let band = CGRect(x: page.minX + 0.08 * page.width, y: page.minY + (y - 0.035) * page.height, width: 0.84 * page.width, height: 0.07 * page.height)
         return image.cgImage?.cropping(to: band.applying(CGAffineTransform(scaleX: scale, y: scale)).integral).flatMap { UIImage(cgImage: $0).pngData() }
@@ -233,11 +233,11 @@ final class RoughUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    private var clip: XCUIElement {
+    var clip: XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Audio recording'")).firstMatch
     }
-    private var page = CGRect.zero
-    private func openThings() throws {
+    var page = CGRect.zero
+    func openThings() throws {
         let fm = FileManager.default
         try? fm.removeItem(atPath: setup.inbox)
         try fm.createDirectory(atPath: setup.inbox, withIntermediateDirectories: true)
@@ -250,39 +250,39 @@ final class RoughUITests: XCTestCase {
         XCTAssertTrue(clip.waitForExistence(timeout: 12)); sleep(2); shot("things")
         measure()
     }
-    private func measure() {
+    func measure() {
         // The recording is 0.8 of an A4 page wide and sits at 0.05 of its height.
         let f = clip.frame, zoom = f.width / (595 * 0.8)
         page = CGRect(x: f.midX - 595 * zoom / 2, y: f.midY - (0.05 * 842 + 25) * zoom, width: 595 * zoom, height: 842 * zoom)
         print("CN-ROUGH page \(page) clip \(f) screen \(app.frame.size)")
     }
-    private func on(_ x: Double, _ y: Double) -> XCUICoordinate {
+    func on(_ x: Double, _ y: Double) -> XCUICoordinate {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: page.minX + x * page.width, dy: page.minY + y * page.height))
     }
-    private func menuItem(_ name: String) -> XCUIElement {
+    func menuItem(_ name: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)", name,
             XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
     }
-    private func menuOpens(at point: XCUICoordinate) -> Bool {
+    func menuOpens(at point: XCUICoordinate) -> Bool {
         point.press(forDuration: 0.7)
         return menuItem("Delete").waitForExistence(timeout: 1.5)
     }
 
-    private func openSidebar() { app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'sidebar'")).firstMatch.tap(); sleep(1) }
-    private func closeSheet() {
+    func openSidebar() { app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'sidebar'")).firstMatch.tap(); sleep(1) }
+    func closeSheet() {
         if app.keyboards.firstMatch.exists { app.typeText("\n"); usleep(600_000) }
         let done = app.buttons.matching(NSPredicate(format: "label ==[c] 'done'")).allElementsBoundByIndex.first { $0.isHittable }
         XCTAssertNotNil(done, "the setup sheet can be closed"); done?.tap(); sleep(1)
     }
-    private func pick(_ name: String) {
+    func pick(_ name: String) {
         let tool = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", name, name + ", selected")).allElementsBoundByIndex.first { $0.frame.width > 1 && $0.frame.width < 100 }
         XCTAssertNotNil(tool, name); tool?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); usleep(500_000)
     }
-    private func drag(_ x: Double, _ y: Double, _ x2: Double, _ y2: Double) {
+    func drag(_ x: Double, _ y: Double, _ x2: Double, _ y2: Double) {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x2, dy: y2)), withVelocity: .default, thenHoldForDuration: 0)
     }
     /// A picture, and any small control partly off the screen.
-    private func check(_ step: String) {
+    func check(_ step: String) {
         XCTAssertEqual(app.state, .runningForeground, step)
         shot("tour-" + step)
         let screen = app.frame

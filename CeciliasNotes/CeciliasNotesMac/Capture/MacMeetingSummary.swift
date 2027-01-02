@@ -43,7 +43,7 @@ enum MacMeetingSummary {
             notebookId: notebookId,
             attributed: renderSummary(body: "Summarizing this recording…", pending: true)
         ) else { return }
-        MacPageElementReflow.packVerticalLayout(pageId: anchor.pageId)
+        MacPageElementReflow.makeRoom(onPage: anchor.pageId)
         NotificationCenter.default.post(name: .textElementsChanged, object: nil)
 
         let pageId = anchor.pageId
@@ -54,7 +54,7 @@ enum MacMeetingSummary {
             } catch {
                 removeElement(placeholderId)
             }
-            MacPageElementReflow.packVerticalLayout(pageId: pageId)
+            MacPageElementReflow.makeRoom(onPage: pageId)
             NotificationCenter.default.post(name: .textElementsChanged, object: nil)
         }
     }

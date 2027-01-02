@@ -175,6 +175,8 @@ struct ColorPickerView: View {
             }
         }
         .buttonStyle(.ceciliasNotesPressable)
+        .accessibilityLabel(colour.accessibilityName)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: Opacity slider
@@ -198,6 +200,7 @@ struct ColorPickerView: View {
                 ),
                 in: 0.10...1.0
             )
+            .accessibilityLabel("Opacity")
             .tint(theme.accent)
         }
     }
@@ -224,6 +227,7 @@ struct ColorPickerView: View {
                 in: 0.5...20,
                 step: 0.5
             )
+            .accessibilityLabel("Width")
             .tint(theme.accent)
         }
     }

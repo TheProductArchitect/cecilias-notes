@@ -265,6 +265,8 @@ final class MacRichTextController: ObservableObject {
     }
 
     func setHeading(_ heading: MacRichTextHeading) {
+        // A heading is bold by itself: that goes with it.
+        let bold = currentAttributes.isBold && currentAttributes.heading == .body
         applyToParagraph { attrs, _ in
             var next = attrs
             next[Self.headingKey] = heading.rawValue
@@ -272,7 +274,7 @@ final class MacRichTextController: ObservableObject {
                 heading: heading,
                 size: currentAttributes.size,
                 family: currentAttributes.family,
-                bold: currentAttributes.isBold,
+                bold: bold,
                 italic: currentAttributes.isItalic
             )
             return next

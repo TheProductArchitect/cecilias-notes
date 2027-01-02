@@ -126,21 +126,16 @@ enum MacExportService {
             ]
         )
         let elements = (try? storage.context.fetch(descriptor)) ?? []
-        let base = page.pageSize.pointSize
-        let displaySize = CGSize(width: base.width * scale, height: base.height * scale)
-        let theme = ThemeManager.shared.current
-
-        let content = MacDocExportPageView(
-            page: page,
-            notebook: notebook,
-            elements: elements,
-            displaySize: displaySize
-        )
-        .environment(\.theme, theme)
-        .environmentObject(storage)
-
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = 1
+        var pdfPages: [UUID: NSImage] = [:]
+        for element in elements where element.kind == .pdfPage {
+            guard let content = element.pdfPageContent else { continue }
+            pdfPages[element.id] = await MacPDFRenderer.renderPage(url: content.pdfFileURL, pageIndex: content.pageIndex, scale: 2)
+                ?? content.previewImageURL.flatMap { NSImage(contentsOf: $0) }
+        }
+        let renderer = ImageRenderer(content: MacDocExportPageView(
+            page: page, elements: elements, ink: storage.strokeData(for: page), pdfPages: pdfPages
+        ))
+        renderer.scale = scale
         return renderer.nsImage
     }
 

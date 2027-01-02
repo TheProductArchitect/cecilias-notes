@@ -5,14 +5,6 @@ import SwiftUI
 
 // MARK: - Measured block heights (top-anchored placement)
 
-struct MacDocBlockHeightKey: PreferenceKey {
-    nonisolated(unsafe) static var defaultValue: [UUID: CGFloat] = [:]
-
-    static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
-
 // MARK: - Auto-add pages when content reaches the lower half
 
 @MainActor
@@ -36,46 +28,6 @@ enum MacPageAutoAdd {
         lastAutoAddDate = now
         MacStateUpdates.deferred {
             _ = MacPageEditing.addPage(in: notebook, after: page, storage: storage)
-        }
-    }
-}
-
-// MARK: - Page overflow reconciliation
-
-@MainActor
-enum MacPageOverflow {
-    /// Splits any text blocks that extend past the page bottom so
-    /// overflow always lands on the next page instead of being clipped.
-    static func reconcilePage(_ pageId: UUID) {
-        MacPageElementReflow.packVerticalLayout(pageId: pageId)
-        let storage = StorageService.shared
-        guard let page = storage.fetchPage(id: pageId) else { return }
-        let pageSize = page.pageSize.pointSize
-        let pid = pageId
-        let descriptor = FetchDescriptor<PageElement>(
-            predicate: #Predicate<PageElement> { $0.pageId == pid && $0.deletedAt == nil },
-            sortBy: [
-                SortDescriptor(\PageElement.normalizedY),
-                SortDescriptor(\PageElement.zIndex),
-            ]
-        )
-        guard let elements = try? storage.context.fetch(descriptor) else { return }
-        var originY = MacDocPageLayout.topMargin
-        for element in elements where element.kind == .text {
-            guard let content = element.textContent else { continue }
-            if let split = MacTextElementSplitter.splitIfNeeded(
-                element: element,
-                content: content,
-                pageSize: pageSize,
-                originY: originY
-            ) {
-                MacRecordingSession.shared.retargetIfWriting(
-                    from: element.id,
-                    to: split.continuationElementId,
-                    consumedUTF16: split.overflowStartUTF16
-                )
-            }
-            originY += CGFloat(element.normalizedHeight) * pageSize.height + MacDocPageLayout.blockSpacing
         }
     }
 }

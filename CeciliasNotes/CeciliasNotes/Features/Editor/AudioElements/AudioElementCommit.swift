@@ -249,6 +249,8 @@ enum AudioElementCommit {
         elementId: UUID, contentId: UUID, pageId: UUID, durationSeconds: Double,
         transcribe: @Sendable (URL) async -> String?
     ) async {
+        MediaSync.withheld.insert(contentId)
+        defer { MediaSync.withheld.remove(contentId) }
         finalizeVoiceNote(elementId: elementId, contentId: contentId, durationSeconds: durationSeconds)
         let url = MediaStorage.url(for: .audio, id: contentId)
         guard let text = await transcribe(url), !text.isEmpty,

@@ -60,6 +60,8 @@ struct TextElementView: View {
     /// dictation appending to `content.text`) are picked up via the
     /// `onChange(of: content.text)` handler.
     @State private var didSeed: Bool = false
+    /// What was last shown from `content`.
+    @State private var seeded: NSAttributedString?
     /// The element when editing began, for one undo step per edit.
     @State private var beforeEditing: [LassoTransformUndo.ElementSnapshot] = []
     /// Transient vertical drag delta — applied live to the displayed
@@ -225,11 +227,15 @@ struct TextElementView: View {
                 lastMeasureAt = Date()
                 remeasureContentHeight()
             }
-            schedulePersist(newValue)
+            // Showing text is not an edit: saved again, it would go back
+            // and forth between devices.
+            if newValue != seeded { schedulePersist(newValue) }
         }
         .onDisappear {
             flushPendingPersist()
         }
+        .onChange(of: content.attributedTextData) { _, _ in reseedSoon() }
+        .onChange(of: colorScheme) { _, _ in reseedSoon() }
         .onChange(of: content.text) { _, _ in
             // External mutation (dictation appending text, an AI
             // path updating the row, etc.). Re-seed only while
@@ -242,12 +248,7 @@ struct TextElementView: View {
             // saturated the main thread for the length of the
             // recording. A 250 ms trailing debounce caps relayout at
             // 4/s and always lands the final text.
-            reseedTask?.cancel()
-            reseedTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                guard !Task.isCancelled else { return }
-                reseedIfExternallyChanged()
-            }
+            reseedSoon()
         }
         .onChange(of: isEditing) { _, nowEditing in
             if nowEditing {
@@ -273,8 +274,7 @@ struct TextElementView: View {
                     originY: originY
                 )
                 if didSplit {
-                    attributed = decodeAttributed(from: content)
-                        ?? makeAttributed(from: content.text)
+                    show(saved)
                     syncStoredHeight()
                 } else if beforeEditing.first?.text != content.text
                             || beforeEditing.first?.attributedText != content.attributedTextData {
@@ -288,6 +288,15 @@ struct TextElementView: View {
         .onChange(of: content.size) { _, _ in
             content.updatedAt = Date()
             element.updatedAt = Date()
+        }
+    }
+
+    private func reseedSoon() {
+        reseedTask?.cancel()
+        reseedTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            reseedIfExternallyChanged()
         }
     }
 
@@ -305,12 +314,7 @@ struct TextElementView: View {
         // written (dictation is the canonical case — it touches
         // only `text`), fall back to a plain seed so the visible
         // text actually matches the stored row.
-        if let decoded = decodeAttributed(from: content),
-           decoded.string == content.text {
-            attributed = decoded
-        } else {
-            attributed = makeAttributed(from: content.text)
-        }
+        show(saved)
         didSeed = true
     }
 
@@ -321,13 +325,18 @@ struct TextElementView: View {
     /// or dictation session.
     private func reseedIfExternallyChanged() {
         guard didSeed, !isEditing else { return }
-        if attributed.string == content.text { return }
-        if let decoded = decodeAttributed(from: content),
-           decoded.string == content.text {
-            attributed = decoded
-        } else {
-            attributed = makeAttributed(from: content.text)
-        }
+        let saved = saved
+        if attributed != saved { show(saved) }
+    }
+
+    private var saved: NSAttributedString {
+        if let decoded = decodeAttributed(from: content), decoded.string == content.text { return decoded }
+        return makeAttributed(from: content.text)
+    }
+
+    private func show(_ text: NSAttributedString) {
+        seeded = text
+        attributed = text
     }
 
     /// Push the measured visual height back into the element's
@@ -375,10 +384,7 @@ struct TextElementView: View {
             let boxed = ArchiveBox(value.copy() as! NSAttributedString)
             let plain = value.string
             let data = await Task.detached(priority: .userInitiated) { () -> Data? in
-                try? NSKeyedArchiver.archivedData(
-                    withRootObject: boxed.value,
-                    requiringSecureCoding: true
-                )
+                NoteTextCodec.encode(boxed.value)
             }.value
             guard !Task.isCancelled else { return }
             applyPersist(plain: plain, data: data)
@@ -447,18 +453,11 @@ struct TextElementView: View {
     }
 
     private func decodeAttributed(from content: TextContent) -> NSAttributedString? {
-        guard let data = content.attributedTextData, !data.isEmpty else { return nil }
-        return try? NSKeyedUnarchiver.unarchivedObject(
-            ofClass: NSAttributedString.self,
-            from: data
-        )
+        NoteTextCodec.decode(content.attributedTextData, ink: pageInkColor)
     }
 
     private func encodeAttributed(_ value: NSAttributedString) -> Data? {
-        try? NSKeyedArchiver.archivedData(
-            withRootObject: value,
-            requiringSecureCoding: true
-        )
+        NoteTextCodec.encode(value)
     }
 }
 

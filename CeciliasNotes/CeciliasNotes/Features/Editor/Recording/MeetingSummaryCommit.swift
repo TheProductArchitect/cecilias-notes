@@ -142,9 +142,7 @@ enum MeetingSummaryCommit {
             zIndex: nextZIndex(pageId: pageId, context: context)
         )
         let sc = TextContent(text: "Summary\n\(summary)", source: .ai, size: .body)
-        sc.attributedTextData = try? NSKeyedArchiver.archivedData(
-            withRootObject: composed, requiringSecureCoding: true
-        )
+        sc.attributedTextData = NoteTextCodec.encode(composed)
         summaryEl.textContent = sc
         context.insert(summaryEl)
 

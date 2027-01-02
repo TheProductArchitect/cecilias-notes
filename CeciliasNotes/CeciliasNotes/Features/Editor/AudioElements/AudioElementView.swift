@@ -117,7 +117,7 @@ private struct AudioElementStripContent: View {
                 )
         )
         .contentShape(Rectangle())
-        .onTapGesture { player.togglePlayPause() }
+        .onTapGesture { player.togglePlayPause(content) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(A11y.audioLabel(
             duration: content.durationSeconds,
@@ -166,7 +166,7 @@ private struct AudioElementStripContent: View {
 
     private var playPauseButton: some View {
         Button {
-            player.togglePlayPause()
+            player.togglePlayPause(content)
         } label: {
             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                 .font(.system(size: 16, weight: .semibold))
@@ -182,7 +182,7 @@ private struct AudioElementStripContent: View {
 
     private var timeLabel: some View {
         let totalDuration = player.duration > 0 ? player.duration : content.durationSeconds
-        return Text("\(format(player.currentTime)) / \(format(totalDuration))")
+        return Text(player.isMissing ? "still syncing" : "\(format(player.currentTime)) / \(format(totalDuration))")
             .font(.system(size: 11, weight: .regular, design: .monospaced))
             .foregroundStyle(theme.foregroundMuted)
             .lineLimit(1)

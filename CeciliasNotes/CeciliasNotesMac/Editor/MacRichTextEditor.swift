@@ -374,8 +374,6 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
     let modelContext: ModelContext
     var columnWidth: CGFloat
     var pageDisplayHeight: CGFloat
-    var stackTopOffset: CGFloat
-    var maxBlockHeight: CGFloat
     var richTextController: MacRichTextController
     var onWritingBegan: () -> Void
     var onEndEdit: () -> Void
@@ -387,8 +385,6 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
             page: page,
             modelContext: modelContext,
             pageDisplayHeight: pageDisplayHeight,
-            stackTopOffset: stackTopOffset,
-            maxBlockHeight: maxBlockHeight,
             richTextController: richTextController,
             onWritingBegan: onWritingBegan,
             onEndEdit: onEndEdit
@@ -410,8 +406,6 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
         context.coordinator.element = element
         context.coordinator.page = page
         context.coordinator.pageDisplayHeight = pageDisplayHeight
-        context.coordinator.stackTopOffset = stackTopOffset
-        context.coordinator.maxBlockHeight = maxBlockHeight
         context.coordinator.richTextController = richTextController
         container.applyWidth(max(1, columnWidth))
         context.coordinator.reattachController(to: container.textView)
@@ -437,8 +431,6 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
         var page: Page
         let modelContext: ModelContext
         var pageDisplayHeight: CGFloat
-        var stackTopOffset: CGFloat
-        var maxBlockHeight: CGFloat
         var richTextController: MacRichTextController
         let onWritingBegan: () -> Void
         let onEndEdit: () -> Void
@@ -446,6 +438,7 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
         private weak var textView: NSTextView?
         private weak var container: MacDocTextContainer?
         private var lastPersistedLength = 0
+        private var edited = false
         private let slash = MacDocSlashCommandHandler()
 
         init(
@@ -454,8 +447,6 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
             page: Page,
             modelContext: ModelContext,
             pageDisplayHeight: CGFloat,
-            stackTopOffset: CGFloat,
-            maxBlockHeight: CGFloat,
             richTextController: MacRichTextController,
             onWritingBegan: @escaping () -> Void,
             onEndEdit: @escaping () -> Void
@@ -465,8 +456,6 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
             self.page = page
             self.modelContext = modelContext
             self.pageDisplayHeight = pageDisplayHeight
-            self.stackTopOffset = stackTopOffset
-            self.maxBlockHeight = maxBlockHeight
             self.richTextController = richTextController
             self.onWritingBegan = onWritingBegan
             self.onEndEdit = onEndEdit
@@ -492,6 +481,7 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
         func reattachController(to textView: NSTextView) {
             richTextController.onTextMutated = { [weak self] in
                 guard let self, let tv = self.textView else { return }
+                self.edited = true
                 self.flushSave(from: tv)
             }
             richTextController.attach(textView)
@@ -515,10 +505,11 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView, tv === textView else { return }
+            edited = true
             onWritingBegan()
             richTextController.refresh()
             scheduleSave(from: tv)
-            container?.growToFit(maxHeight: remainingPageHeightPixels())
+            container?.growToFit()
             syncLayout(from: tv)
             slash.handleTextChange(in: tv)
             let length = (tv.string as NSString).length
@@ -545,16 +536,19 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
 
         func textDidEndEditing(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView else { return }
-            flushSave(from: tv)
-            syncLayout(from: tv, commit: true)
-            maybeSplitOverflow(from: tv)
+            // Clicking into text and out again is not an edit.
+            if edited {
+                flushSave(from: tv)
+                syncLayout(from: tv, commit: true)
+                maybeSplitOverflow(from: tv)
+            }
             slash.dismiss()
             MacStateUpdates.deferred { [onEndEdit] in onEndEdit() }
         }
 
         func flushSave() {
             saveTask?.cancel()
-            if let tv = textView { flushSave(from: tv) }
+            if edited, let tv = textView { flushSave(from: tv) }
         }
 
         private func scheduleSave(from textView: NSTextView) {
@@ -610,17 +604,10 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
             )
         }
 
-        private func remainingPageHeightPixels() -> CGFloat {
-            max(24, maxBlockHeight)
-        }
-
         private func maybeSplitOverflow(from textView: NSTextView) {
             guard let content = element.textContent else { return }
-            MacPageElementReflow.packVerticalLayout(pageId: page.id)
-            let originY = MacPageElementReflow.stackOriginPoints(
-                elementId: element.id,
-                pageId: page.id
-            )
+            MacPageElementReflow.makeRoom(onPage: page.id)
+            let originY = MacPageElementReflow.top(of: element)
             guard let split = MacTextElementSplitter.splitIfNeeded(
                 element: element,
                 content: content,
@@ -632,7 +619,7 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
             if textView.attributedString() != fit {
                 textView.textStorage?.setAttributedString(fit)
             }
-            container?.growToFit(maxHeight: remainingPageHeightPixels())
+            container?.growToFit()
 
             MacRecordingSession.shared.retargetIfWriting(
                 from: element.id,
@@ -826,10 +813,7 @@ enum MacRichTextCodec {
     }
 
     static func decode(from content: TextContent) -> NSAttributedString {
-        if let data = content.attributedTextData, !data.isEmpty,
-           let attr = try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSAttributedString.self, from: data) {
-            return attr
-        }
+        if let text = NoteTextCodec.decode(content.attributedTextData, ink: .labelColor) { return text }
         return NSAttributedString(
             string: content.text,
             attributes: defaultTypingAttributes(size: content.size)
@@ -837,7 +821,7 @@ enum MacRichTextCodec {
     }
 
     static func encode(_ value: NSAttributedString) -> Data? {
-        try? NSKeyedArchiver.archivedData(withRootObject: value, requiringSecureCoding: true)
+        NoteTextCodec.encode(value)
     }
 }
 

@@ -179,6 +179,13 @@ struct MacImageCropSheet: View {
 }
 
 enum MacImageCropMath {
+    /// The picture as it shows on the page.
+    static func image(for content: ImageContent) -> NSImage? {
+        let url = MediaStorage.url(for: .images, id: content.id, fileExtension: content.fileFormat)
+        guard let whole = content.imageData.flatMap({ PlatformImageFactory.from(data: $0) }) ?? NSImage(contentsOf: url) else { return nil }
+        return applyCrop(to: whole, content: content)
+    }
+
     static func applyCrop(to image: NSImage, content: ImageContent) -> NSImage {
         guard let x = content.cropOriginX, let y = content.cropOriginY,
               let w = content.cropWidth, let h = content.cropHeight,

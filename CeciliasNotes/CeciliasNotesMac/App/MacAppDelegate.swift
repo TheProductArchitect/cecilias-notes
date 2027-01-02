@@ -9,6 +9,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         MainThreadWatchdog.install()
         #endif
         MacQuickCaptureController.shared.install()
+        MediaSync.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         startMultipeerBackgroundReconnectIfNeeded()

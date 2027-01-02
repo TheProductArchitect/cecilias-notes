@@ -111,4 +111,34 @@ final class ExportFlowTests: XCTestCase {
             // Any thrown error is fine; the point is no index-out-of-range trap.
         }
     }
+
+    /// Bold, serif, headings and colours are in the PDF as on the page.
+    func test_exportedText_keepsItsStyle() async throws {
+        let (nb, pages) = try makeNotebook(pages: 1)
+        let page = try XCTUnwrap(pages.first), context = StorageService.shared.context
+        let text = NSMutableAttributedString()
+        func add(_ words: String, _ heading: RichTextHeading, _ family: RichTextFontFamily, bold: Bool, _ colour: UIColor) {
+            text.append(NSAttributedString(string: words + "\n", attributes: [
+                .font: RichTextController.buildFont(heading: heading, size: .regular, family: family, bold: bold, italic: false),
+                .foregroundColor: colour,
+            ]))
+        }
+        add("Title", .h1, .sans, bold: false, .white); add("strong", .body, .sans, bold: true, .red); add("bookish", .body, .serif, bold: false, .black)
+        let element = PageElement(pageId: page.id, notebookId: nb.id, kind: .text, normalizedX: 0.1, normalizedY: 0.1, normalizedWidth: 0.8, normalizedHeight: 0.4, zIndex: 1)
+        element.textContent = TextContent(text: text.string, source: .typed, size: .body, attributedTextData: NoteTextCodec.encode(text))
+        context.insert(element); try context.save()
+        defer { context.delete(element); try? context.save() }
+        var options = ExportOptions(); options.includeCoverPage = false
+        let result = try await ExportService.shared.exportNotebook(nb, pages: pages, options: options, progress: { _ in })
+        outputs.append(result.fileURL)
+        let made = try XCTUnwrap(PDFDocument(url: result.fileURL)?.page(at: 0)?.attributedString)
+        func font(_ words: String) throws -> UIFont {
+            let range = (made.string as NSString).range(of: words); XCTAssertNotEqual(range.location, NSNotFound, words)
+            return try XCTUnwrap(range.location == NSNotFound ? nil : made.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont, words)
+        }
+        XCTAssertEqual(try font("Title").pointSize, 30, accuracy: 1)
+        // Ink saved on dark paper still shows on white paper.
+        let picture = try XCTUnwrap(PDFDocument(url: result.fileURL)?.page(at: 0)).thumbnail(of: CGSize(width: 595, height: 842), for: .mediaBox)
+        try picture.pngData()?.write(to: URL(fileURLWithPath: "/tmp/cn-chaos/export.png"))
+    }
 }

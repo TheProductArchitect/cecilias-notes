@@ -219,7 +219,6 @@ private struct MacDocPageSection: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject private var storage: StorageService
     @Query private var elements: [PageElement]
-    @State private var measuredHeights: [UUID: CGFloat] = [:]
 
     private static let fitWidth: CGFloat = 680
 
@@ -266,29 +265,12 @@ private struct MacDocPageSection: View {
         max(40, displaySize.width - 2 * MacDocPageLayout.horizontalMargin)
     }
 
-    private var contentBottom: CGFloat {
-        displaySize.height - MacDocPageLayout.topMargin
-    }
-
-    private func stackTopOffset(for elementId: UUID) -> CGFloat {
-        var offset = MacDocPageLayout.topMargin
-        for element in contentElements {
-            if element.id == elementId { break }
-            let height = measuredHeights[element.id]
-                ?? CGFloat(element.normalizedHeight) * displaySize.height
-            offset += height + MacDocPageLayout.blockSpacing
-        }
-        return offset
-    }
-
-    private func maxBlockHeight(for elementId: UUID) -> CGFloat {
-        max(24, contentBottom - stackTopOffset(for: elementId) - 6)
-    }
-
     var body: some View {
         ZStack(alignment: .topLeading) {
             MacTemplateBackground(template: page.backgroundTemplate, theme: theme)
-                .frame(width: displaySize.width, height: displaySize.height)
+                .frame(width: page.pageSize.pointSize.width, height: page.pageSize.pointSize.height)
+                .scaleEffect(displaySize.width / page.pageSize.pointSize.width, anchor: .topLeading)
+                .frame(width: displaySize.width, height: displaySize.height, alignment: .topLeading)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .allowsHitTesting(false)
 
@@ -327,28 +309,14 @@ private struct MacDocPageSection: View {
             }
             .padding(.horizontal, MacDocPageLayout.horizontalMargin)
             .padding(.vertical, MacDocPageLayout.topMargin)
-            .frame(width: displaySize.width, height: displaySize.height, alignment: .topLeading)
-            .clipped()
-            .onPreferenceChange(MacDocBlockHeightKey.self) { heights in
-                measuredHeights.merge(heights) { _, new in new }
-                // Live typing / dictation can grow a block past the
-                // paper edge — re-run overflow split so content moves
-                // to the next page instead of stretching this one.
-                let stacked = contentElements.reduce(MacDocPageLayout.topMargin) { partial, element in
-                    let h = measuredHeights[element.id]
-                        ?? CGFloat(element.normalizedHeight) * displaySize.height
-                    return partial + h + MacDocPageLayout.blockSpacing
-                }
-                if stacked > contentBottom {
-                    MacStateUpdates.deferred { MacPageOverflow.reconcilePage(page.id) }
-                }
-            }
+            .frame(width: displaySize.width, alignment: .topLeading)
+            .frame(minHeight: displaySize.height, alignment: .top)
         }
-        // Fixed paper size — never grow the page card with content.
-        // Overflow is handled by MacPageOverflow → next page.
-        .frame(width: displaySize.width, height: displaySize.height, alignment: .topLeading)
-        .clipped()
-        .background(theme.surface)
+        // A page from iPad can hold things side by side; in one column they
+        // may need more than a sheet, so the sheet grows and hides nothing.
+        .frame(width: displaySize.width, alignment: .topLeading)
+        .frame(minHeight: displaySize.height, alignment: .top)
+        .background(theme.pageBackground)
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 4, style: .continuous)
@@ -357,12 +325,6 @@ private struct MacDocPageSection: View {
         .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
         .frame(maxWidth: .infinity)
         .accessibilityLabel("Page \(page.pageNumber)")
-        .onAppear {
-            MacStateUpdates.deferred { MacPageOverflow.reconcilePage(page.id) }
-        }
-        .onChange(of: contentElements.count) { _, _ in
-            MacStateUpdates.deferred { MacPageOverflow.reconcilePage(page.id) }
-        }
     }
 
     @ViewBuilder
@@ -398,20 +360,10 @@ private struct MacDocPageSection: View {
                 }
             },
             onWritingBegan: onWritingBegan,
-            pageDisplayHeight: displaySize.height,
-            stackTopOffset: stackTopOffset(for: element.id),
-            maxBlockHeight: maxBlockHeight(for: element.id)
+            pageDisplayHeight: displaySize.height
         )
         .frame(maxWidth: contentWidth, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .background(
-            GeometryReader { geo in
-                Color.clear.preference(
-                    key: MacDocBlockHeightKey.self,
-                    value: [element.id: geo.size.height]
-                )
-            }
-        )
         .id(element.id)
         .zIndex(blockEditing ? 50 : Double(element.zIndex))
     }

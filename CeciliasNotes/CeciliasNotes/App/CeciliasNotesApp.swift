@@ -220,13 +220,7 @@ struct CeciliasNotesApp: App {
                     // Detached + silent — never blocks the first frame.
                     QuizAutoUpdater.runOnLaunch()
 
-                    // Media sync backfill: copy the bytes of any
-                    // pre-existing image / audio rows into their
-                    // SwiftData `@Attribute(.externalStorage)` data
-                    // columns so they flow through CloudKit going
-                    // forward. Idempotent — guarded by UserDefaults
-                    // flag, no-op after first successful run.
-                    MediaSyncBackfill.runIfNeeded()
+                    MediaSync.start()
 
                     // MCP mirror backfill + refresh. Walk every
                     // live notebook on launch and rewrite its
