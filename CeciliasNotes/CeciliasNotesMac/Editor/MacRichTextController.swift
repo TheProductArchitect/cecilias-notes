@@ -9,7 +9,7 @@ enum MacRichTextHeading: String, CaseIterable {
 
     var basePointSize: CGFloat {
         switch self {
-        case .body: return 17
+        case .body: return NoteTypography.bodyPointSize
         case .h3:   return 20
         case .h2:   return 24
         case .h1:   return 30
@@ -70,9 +70,8 @@ enum MacRichTextFontFamily: String, CaseIterable {
             case .sans:
                 return NSFont.systemFont(ofSize: size, weight: weight)
             case .serif:
-                return NSFont(name: "NewYork-Regular", size: size)
-                    ?? NSFont(name: "Times New Roman", size: size)
-                    ?? NSFont.systemFont(ofSize: size, weight: weight)
+                let system = NSFont.systemFont(ofSize: size, weight: weight)
+                return system.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? system
             case .mono:
                 return NSFont.monospacedSystemFont(ofSize: size, weight: weight)
             }
@@ -105,7 +104,7 @@ enum MacRichTextAlignment: CaseIterable {
     static func from(_ alignment: NSTextAlignment) -> MacRichTextAlignment {
         switch alignment {
         case .center: return .center
-        case .right, .justified, .natural: return .right
+        case .right: return .right
         default: return .left
         }
     }
@@ -581,13 +580,21 @@ struct MacTextFormatToolbar: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            formatEyebrow
-            Spacer(minLength: 16)
-            toolRail
-            Spacer(minLength: 16)
-            formatStatus
+        // A narrow window drops the heading, then closes the gaps, so that
+        // lists and colours don't end up out of sight.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                formatEyebrow
+                Spacer(minLength: 16)
+                tools(spacing: 12)
+                Spacer(minLength: 16)
+                formatStatus
+            }
+            tools(spacing: 12)
+            tools(spacing: 4)
+            ScrollView(.horizontal, showsIndicators: false) { tools(spacing: 4) }
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 4)
         .frame(height: MacEditorChromeMetrics.formatToolbarHeight)
     }
@@ -611,27 +618,24 @@ struct MacTextFormatToolbar: View {
             .accessibilityHidden(true)
     }
 
-    private var toolRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                styleToggles
-                toolbarDivider
-                headingMenu
-                familyMenu
-                sizePicker
-                toolbarDivider
-                alignmentPicker
-                listToggles
-                toolbarDivider
-                inkControl
-                highlightControl
-                toolbarDivider
-                iconToggle("textformat", isOn: false) { applyFormat { controller.clearFormatting() } }
-                    .accessibilityLabel("Clear formatting")
-            }
-            .frame(maxWidth: .infinity)
+    private func tools(spacing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
+            styleToggles
+            toolbarDivider
+            headingMenu
+            familyMenu
+            sizePicker
+            toolbarDivider
+            alignmentPicker
+            listToggles
+            toolbarDivider
+            inkControl
+            highlightControl
+            toolbarDivider
+            iconToggle("textformat", isOn: false) { applyFormat { controller.clearFormatting() } }
+                .accessibilityLabel("Clear formatting")
         }
-        .frame(maxWidth: .infinity)
+        .fixedSize()
     }
 
     private var foregroundBinding: Binding<Color> {
@@ -795,15 +799,6 @@ struct MacTextFormatToolbar: View {
             return Color(nsColor: fg)
         }
         return theme.foreground
-    }
-
-    private func inkName(for swatch: NSColor) -> String {
-        guard let rgb = swatch.usingColorSpace(.sRGB) else { return "Color" }
-        if rgb.redComponent < 0.2, rgb.greenComponent < 0.2, rgb.blueComponent < 0.2 { return "Black" }
-        if rgb.redComponent > 0.75, rgb.greenComponent < 0.4 { return "Red" }
-        if rgb.greenComponent > 0.45, rgb.redComponent < 0.5 { return "Green" }
-        if rgb.blueComponent > 0.55, rgb.redComponent < 0.4 { return "Blue" }
-        return "Color"
     }
 
     private var highlightControl: some View {
@@ -989,6 +984,7 @@ private struct MacTextColorPopover: View {
                             .overlay(Circle().strokeBorder(theme.hairline, lineWidth: 0.5))
                     }
                     .macEditorChromeButton()
+                    .accessibilityLabel(swatch.accessibilityName)
                 }
             }
 

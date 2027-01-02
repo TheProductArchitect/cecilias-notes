@@ -373,6 +373,7 @@ private struct MacDocAudioBlock: View {
 
             progressTrack(content: content)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Audio recording, \(format(content.durationSeconds))")
     }
 
@@ -482,6 +483,7 @@ private struct MacDocTextBlock: View {
                     }
             }
         )
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(isEditing ? "Editing text" : "Text block")
     }
 }

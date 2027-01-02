@@ -104,6 +104,7 @@ struct MacEditorView: View {
         }
         .navigationTitle("")
         .background(MacWindowChromeFix())
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(A11y.notebookLabel(
             title: notebook.title,
             subjectName: nil,

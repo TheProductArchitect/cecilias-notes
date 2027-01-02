@@ -156,6 +156,7 @@ extension RoughUITests {
         var previous: Data?
         for (i, name) in all.enumerated() where i % (setup.parts ?? 1) == setup.part ?? 0 {
             let choice = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", "Template \(name)")).firstMatch
+            if isPhone, !choice.exists { app.swipeUp(velocity: .slow); sleep(1) }
             XCTAssertTrue(choice.exists, "\(name) is offered"); guard choice.exists else { continue }
             reach(choice)
             if isPhone { for _ in 0..<2 { app.swipeDown(velocity: .fast) } }

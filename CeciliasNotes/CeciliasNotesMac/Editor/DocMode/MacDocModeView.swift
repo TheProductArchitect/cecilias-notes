@@ -187,6 +187,7 @@ struct MacDocModeView: View {
                 .frame(height: 0.5)
         }
         .padding(.vertical, 28)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Page \(page.pageNumber)")
     }
 
@@ -324,6 +325,7 @@ private struct MacDocPageSection: View {
         )
         .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Page \(page.pageNumber)")
     }
 

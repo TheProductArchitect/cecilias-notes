@@ -15,7 +15,7 @@ struct MacDockedTextFormatToolbar<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Spacer(minLength: MacDocLayout.horizontalGutter)
+            Spacer(minLength: 14)
             MacTextFormatToolbar(
                 controller: controller,
                 isEditingText: isEditingText,

@@ -29,6 +29,19 @@ final class NoteTextMacTests: XCTestCase {
         for name in ["bold", "italic", "serif", "mono"] { XCTAssertEqual(try font(name).pointSize, 17, name) }
     }
 
+    /// The same choice means the same letters on every device.
+    func test_sizesAndFamilies_matchTheIPad() {
+        let sizes = MacRichTextHeading.allCases.map { MacRichTextController.defaultFont(heading: $0, size: .regular, family: .sans).pointSize }
+        XCTAssertEqual(sizes, [NoteTypography.bodyPointSize, 20, 24, 30])
+        for bold in [false, true] {
+            let serif = MacRichTextController.buildFont(heading: .body, size: .regular, family: .serif, bold: bold, italic: bold)
+            XCTAssertTrue(serif.fontName.contains("NewYork") || serif.fontName.contains("Serif"), serif.fontName)
+            XCTAssertEqual(serif.fontDescriptor.symbolicTraits.contains(.bold), bold, serif.fontName)
+            XCTAssertEqual(serif.fontDescriptor.symbolicTraits.contains(.italic), bold, serif.fontName)
+        }
+        XCTAssertEqual(MacRichTextAlignment.from(.natural), .left)
+    }
+
     func test_inkFollowsThePaper() throws {
         for colour in [NSColor.black, .white, .labelColor] {
             let saved = NoteTextCodec.encode(NSAttributedString(string: "a", attributes: [.foregroundColor: colour]))

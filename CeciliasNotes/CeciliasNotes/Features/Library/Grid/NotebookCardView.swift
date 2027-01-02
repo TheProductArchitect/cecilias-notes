@@ -134,6 +134,13 @@ struct NotebookCardView: View {
         ))
         .accessibilityHint(A11y.notebookHint)
         .accessibilityAddTraits(.isButton)
+#if os(macOS)
+        // A click only picks the card out; VoiceOver has no double-click.
+        .accessibilityAction {
+            if viewModel.isSelecting { viewModel.toggleSelection(notebook) }
+            else { viewModel.selectedNotebookId = notebook.id }
+        }
+#endif
     }
 
     // MARK: Card body
