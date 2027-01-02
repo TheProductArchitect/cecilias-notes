@@ -94,6 +94,7 @@ struct MacAppCommands: Commands {
                 NotificationCenter.default.post(name: .macToggleSidebar, object: nil)
             }
             .keyboardShortcut("s", modifiers: [.command, .option])
+            .disabled(menuState.editorIsOpen)
             // In the system View menu: a CommandMenu("View") would add a
             // second one next to it.
             Divider()

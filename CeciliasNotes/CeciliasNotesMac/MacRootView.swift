@@ -187,6 +187,8 @@ struct MacRootView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .macOpenSearch)) { _ in
                 MacStateUpdates.deferred {
+                    MacWindowFocus.bringLibraryForward()
+                    libraryVM.macInlineNotebookId = nil
                     withAnimation(.ceciliasNotesSpring(CeciliasNotesSpring.smooth)) {
                         libraryVM.isSearchActive = true
                     }
@@ -202,7 +204,10 @@ struct MacRootView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .macOpenCommandPalette)) { _ in
-                MacStateUpdates.deferred { isCommandPalettePresented = true }
+                MacStateUpdates.deferred {
+                    MacWindowFocus.bringLibraryForward()
+                    isCommandPalettePresented = true
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .macOpenNotebook)) { note in
                 MacStateUpdates.deferred {

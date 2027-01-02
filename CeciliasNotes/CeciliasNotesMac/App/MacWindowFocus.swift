@@ -74,7 +74,7 @@ enum MacWindowFocus {
     }
 
     @MainActor
-    static func bringLibraryForward(andPost notification: Notification.Name? = nil) {
+    static func bringLibraryForward() {
         NSApp.activate(ignoringOtherApps: true)
         let libraryWindow = NSApp.windows.first { window in
             window.canBecomeMain && window.identifier?.rawValue == "library-main"
@@ -82,9 +82,5 @@ enum MacWindowFocus {
             window.canBecomeMain && window.identifier?.rawValue != "notebook-editor"
         }
         libraryWindow?.makeKeyAndOrderFront(nil)
-        guard let notification else { return }
-        MacStateUpdates.deferred {
-            NotificationCenter.default.post(name: notification, object: nil)
-        }
     }
 }

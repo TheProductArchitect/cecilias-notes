@@ -395,24 +395,6 @@ struct MacEditorView: View {
                 isShowingQuizBuilder = true
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .macOpenSearch)) { _ in
-            MacStateUpdates.deferred {
-                guard MacWindowFocus.isNotebookEditorKey else { return }
-                MacWindowFocus.bringLibraryForward(andPost: .macOpenSearch)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .macOpenCommandPalette)) { _ in
-            MacStateUpdates.deferred {
-                guard MacWindowFocus.isNotebookEditorKey else { return }
-                MacWindowFocus.bringLibraryForward(andPost: .macOpenCommandPalette)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .macToggleSidebar)) { _ in
-            MacStateUpdates.deferred {
-                guard MacWindowFocus.isNotebookEditorKey else { return }
-                MacWindowFocus.bringLibraryForward(andPost: .macToggleSidebar)
-            }
-        }
     }
 
     @ViewBuilder
