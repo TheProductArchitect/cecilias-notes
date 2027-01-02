@@ -15,7 +15,6 @@ struct CloudSettingsView: View {
     @ObservedObject var viewModel: SettingsViewModel
     @ObservedObject private var cloud: CloudSyncManager
 
-    @State private var pendingEnable  = false
     @State private var pendingDisable = false
     @State private var localDataBytes: Int64 = 0
     @State private var isLoadingUsage = true
@@ -79,21 +78,11 @@ struct CloudSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(
             for: .ceciliasNotesInboxEventsChanged)
         ) { _ in refreshInboxEvents() }
-        .alert("Enable iCloud sync?", isPresented: $pendingEnable) {
+        .alert("Turn off iCloud sync?", isPresented: $pendingDisable) {
             Button("Cancel", role: .cancel) {}
-            Button("Enable") {
-                Task { try? await cloud.enable() }
-            }
+            Button("Turn Off", role: .destructive) { cloud.setEnabled(false) }
         } message: {
-            Text("Your notebooks will appear in the Files app under Cecilia's Notes.")
-        }
-        .alert("Disable iCloud sync?", isPresented: $pendingDisable) {
-            Button("Cancel", role: .cancel) {}
-            Button("Disable", role: .destructive) {
-                Task { try? await cloud.disable() }
-            }
-        } message: {
-            Text("Notes will remain on this device only.")
+            Text("Changes will stay on this device only.")
         }
         .alert("Reset all iCloud data?", isPresented: $pendingFullReset) {
             Button("Cancel", role: .cancel) {}
@@ -107,10 +96,6 @@ struct CloudSettingsView: View {
 
     // MARK: Sync toggle
 
-    @State private var swiftDataCloudKitDisabled: Bool = UserDefaults.standard
-        .bool(forKey: ModelContainer.swiftDataCloudKitDisabledKey)
-    @State private var pendingDatabaseSyncRelaunch: Bool = false
-
     private var syncSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             sectionLabel("sync")
@@ -120,7 +105,7 @@ struct CloudSettingsView: View {
                     Text("iCloud sync")
                         .font(.system(size: 13))
                         .foregroundStyle(theme.foreground)
-                    Text("notebooks sync across your devices via iCloud drive.")
+                    Text(cloud.needsReopen ? "close and reopen the app to finish." : "your notes on all your devices.")
                         .font(.system(size: 11))
                         .foregroundStyle(theme.foregroundSubtle)
                 }
@@ -128,7 +113,7 @@ struct CloudSettingsView: View {
                 Toggle("", isOn: Binding(
                     get: { cloud.isEnabled },
                     set: { enabling in
-                        if enabling { pendingEnable = true } else { pendingDisable = true }
+                        if enabling { cloud.setEnabled(true) } else { pendingDisable = true }
                     }
                 ))
                 .labelsHidden()
@@ -139,61 +124,6 @@ struct CloudSettingsView: View {
                 Rectangle().fill(theme.hairline).frame(height: 0.5)
             }
 
-            // Escape hatch for the chronic-CloudKit-stuck-export
-            // scenario. When the SwiftData CloudKit pipeline gets
-            // stuck retrying the same export task indefinitely (an
-            // iOS-side bug we can't recover from in-app), every
-            // mainContext read on the main runloop blocks for the
-            // lock's duration — the editor freezes mid-render and
-            // the user sees an unresponsive app. Disabling the
-            // SwiftData CloudKit sync stops fighting that loop; the
-            // on-disk store survives the toggle, file-asset iCloud
-            // sync (media / audio via the ubiquity container) is
-            // unaffected.
-            //
-            // Setting the toggle requires a relaunch because the
-            // ModelContainer reads the value exactly once during
-            // launch (a runtime switch would have to tear down and
-            // rebuild every @Query view in flight).
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("disable database sync (advanced)")
-                        .font(.system(size: 13))
-                        .foregroundStyle(theme.foreground)
-                    Text("if the app is freezing on a stuck iCloud sync loop, turn this on, force-quit, and relaunch. notes stay on this device.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(theme.foregroundSubtle)
-                }
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { swiftDataCloudKitDisabled },
-                    set: { newValue in
-                        swiftDataCloudKitDisabled = newValue
-                        let defaults = UserDefaults.standard
-                        defaults.set(
-                            newValue,
-                            forKey: ModelContainer.swiftDataCloudKitDisabledKey
-                        )
-                        // Force-flush so a fast force-quit (which
-                        // is exactly what the alert tells the user
-                        // to do next) doesn't lose the value before
-                        // UserDefaults' own periodic flush runs.
-                        defaults.synchronize()
-                        pendingDatabaseSyncRelaunch = true
-                    }
-                ))
-                .labelsHidden()
-                .tint(theme.accent)
-            }
-            .padding(.vertical, 12)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.hairline).frame(height: 0.5)
-            }
-        }
-        .alert("Relaunch the app", isPresented: $pendingDatabaseSyncRelaunch) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Force-quit and relaunch Cecilia's Notes for the database-sync change to take effect.")
         }
     }
 
@@ -218,7 +148,7 @@ struct CloudSettingsView: View {
             }
 
             Button {
-                Task { await cloud.syncNow() }
+                cloud.syncNow()
             } label: {
                 Text("sync now")
                     .font(.system(size: 12, weight: .regular))
@@ -232,17 +162,11 @@ struct CloudSettingsView: View {
         }
     }
 
-    /// Plain-text, three-state status row per Prompt 7 spec. Recessive
-    /// grey 12pt italic. **No icons, no spinners.** Errors are
-    /// swallowed — a sync failure (network offline, CloudKit
-    /// unavailable) reads as "up to date" rather than surfacing an
-    /// error to the user. CloudKit retries automatically and the
-    /// state self-corrects on the next successful sync.
-    @ViewBuilder
     private var statusRow: some View {
         Text(statusText)
             .font(.system(size: 12).italic())
             .foregroundStyle(theme.foregroundSubtle)
+            .fixedSize(horizontal: false, vertical: true)
             .task { await refreshAccountStatus() }
             .onReceive(NotificationCenter.default.publisher(
                 for: .CKAccountChanged
@@ -252,19 +176,14 @@ struct CloudSettingsView: View {
     }
 
     private var statusText: String {
-        // Two-state status, account-driven only. The legacy
-        // `cloud.syncStatus` is `CloudSyncManager`'s iCloud-Drive
-        // file-presence flag — SwiftData CloudKit sync runs on a
-        // separate, opaque pipeline (`NSPersistentCloudKitContainer`
-        // internals) that exposes no public progress publisher.
-        // Reading `syncStatus` here used to keep the row stuck on
-        // "syncing…" indefinitely. "up to date" is the honest
-        // default for any signed-in user; CloudKit retries
-        // failures silently in the background.
-        if let status = iCloudAccountStatus, status != .available {
-            return "sign in to iCloud to sync your notes"
+        switch cloud.syncStatus {
+        case .disabled:          return "off"
+        case .checking:          return "checking…"
+        case .upToDate:          return "up to date"
+        case .syncing:           return "syncing…"
+        case .waitingForNetwork: return "waiting for network"
+        case .error(let reason): return reason
         }
-        return "up to date"
     }
 
     private func refreshAccountStatus() async {
@@ -595,7 +514,7 @@ struct CloudSettingsView: View {
                             .monospacedDigit()
                     }
                 }
-                Text("cloudkit doesn't expose the synced-bytes total to apps. the local figure above is the upper bound of what could be synced — your notebook rows go over cloudkit, while images and audio stay on this device for now.")
+                Text("cloudkit doesn't expose the synced-bytes total to apps. the local figure above is the upper bound of what could be synced.")
                     .font(.system(size: 11))
                     .foregroundStyle(theme.foregroundSubtle)
             }

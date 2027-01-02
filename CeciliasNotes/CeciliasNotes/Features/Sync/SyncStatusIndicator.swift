@@ -35,7 +35,6 @@ struct SyncStatusIndicator: View {
 #if os(macOS)
     private var macMenu: some View {
         Menu {
-            macMenuHeader
             menuContent
         } label: {
             macToolbarIcon
@@ -48,20 +47,6 @@ struct SyncStatusIndicator: View {
         .onAppear { updateSpin(isSyncing) }
     }
 
-    @ViewBuilder
-    private var macMenuHeader: some View {
-        switch CloudKitContainerState.status {
-        case .localOnlyFallback:
-            Text("Not signed in to iCloud")
-            Divider()
-        case .uninitialized:
-            Text("Syncing library…")
-            Divider()
-        default:
-            EmptyView()
-        }
-    }
-
     private var macToolbarIcon: some View {
         ZStack(alignment: .topTrailing) {
             Group {
@@ -69,7 +54,7 @@ struct SyncStatusIndicator: View {
                     Image(systemName: "arrow.triangle.2.circlepath.icloud")
                         .rotationEffect(.degrees(spinning ? 360 : 0))
                 } else {
-                    Image(systemName: macCloudGlyph)
+                    Image(systemName: glyph)
                 }
             }
             .font(.system(size: 14, weight: .regular))
@@ -156,34 +141,7 @@ struct SyncStatusIndicator: View {
     }
 #endif
 
-#if os(macOS)
-    private var macCloudGlyph: String {
-        switch CloudKitContainerState.status {
-        case .localOnlyFallback: return "icloud.slash"
-        case .uninitialized:     return "icloud"
-        default:                  return glyph
-        }
-    }
-#endif
-
-    /// The status to DISPLAY. The CloudKit *database* sync (SwiftData)
-    /// runs independently of `CloudSyncManager`'s iCloud-*Drive* file
-    /// sync, and the latter's `isEnabled` flag defaults to `false`
-    /// (`UserDefaults.bool` on an unset key). So on devices whose
-    /// notebooks were syncing fine over CloudKit, the indicator still
-    /// read "iCloud sync off" — purely because the secondary file-sync
-    /// toggle had never been turned on (device log 2026-07-24:
-    /// `privateDatabase` + account `available`). When the container is
-    /// on the private database the app IS syncing to iCloud, so a
-    /// `.disabled` file-sync status must not surface as "off"; present
-    /// it as up-to-date instead.
-    private var effectiveStatus: CloudSyncManager.SyncStatus {
-        if cloudSync.syncStatus == .disabled,
-           CloudKitContainerState.status == .privateDatabase {
-            return .upToDate
-        }
-        return cloudSync.syncStatus
-    }
+    private var effectiveStatus: CloudSyncManager.SyncStatus { cloudSync.syncStatus }
 
     private var glyph: String {
         switch effectiveStatus {
@@ -211,11 +169,6 @@ struct SyncStatusIndicator: View {
     }
 
     private var isSyncing: Bool {
-#if os(macOS)
-        if CloudKitContainerState.status == .localOnlyFallback {
-            return false
-        }
-#endif
         switch effectiveStatus {
         case .syncing, .checking: return true
         default:                  return false
@@ -229,17 +182,6 @@ struct SyncStatusIndicator: View {
         switch effectiveStatus {
         case .disabled:
             Text("iCloud sync off")
-            Button("Open Settings → iCloud") {
-#if os(iOS)
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
-                }
-#else
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane") {
-                    NSWorkspace.shared.open(url)
-                }
-#endif
-            }
         case .upToDate:
             if let date = cloudSync.lastSyncedAt {
                 Text("Last synced \(Self.relative(date))")
@@ -247,9 +189,6 @@ struct SyncStatusIndicator: View {
                 Text("All changes synced")
             }
         case .syncing:
-            // No percentage — NSMetadataQuery snapshots can't give a
-            // reliable progress figure, and a stuck number reads
-            // worse than an honest "in progress".
             Text("Syncing…")
         case .checking:
             Text("Checking iCloud…")
@@ -257,12 +196,7 @@ struct SyncStatusIndicator: View {
             Text("Waiting for network")
             Text("Sync resumes when reachable")
         case .error(let message):
-            Text("Sync issue")
             Text(message)
-            Divider()
-            Button("Try again") {
-                Task { await retry() }
-            }
         }
     }
 
@@ -275,14 +209,6 @@ struct SyncStatusIndicator: View {
         case .waitingForNetwork:  return "Waiting for network"
         case .error:              return "Sync error"
         }
-    }
-
-    private func retry() async {
-        // The existing reconcile path covers the same recovery cases
-        // the user sees in the menu — it re-runs availability check
-        // + restarts NSMetadataQuery. Safe to call when already
-        // healthy (idempotent re-enter of `.checking → .upToDate`).
-        await cloudSync.reconcileAfterLaunchForExternalRetry()
     }
 
     // MARK: - Formatting

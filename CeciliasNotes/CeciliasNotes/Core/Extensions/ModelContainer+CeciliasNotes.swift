@@ -1,5 +1,7 @@
 import CloudKit
 import Foundation
+import os
+import Security
 import SQLite3
 import SwiftData
 
@@ -29,6 +31,29 @@ enum CloudKitContainerState {
     /// because writes only happen during launch (before any view
     /// can observe) and reads on the main actor afterwards.
     nonisolated(unsafe) static var status: CloudKitContainerStatus = .uninitialized
+    /// Why it is `.localOnlyFallback`.
+    nonisolated(unsafe) static var signedOut = false
+
+    /// The iCloud Drive token is also missing when only iCloud Drive is off,
+    /// and notes don't need that, so then the account itself is asked.
+    nonisolated static func isSignedIn() -> Bool {
+        if FileManager.default.ubiquityIdentityToken != nil { return true }
+        #if DEBUG
+        // Unsigned builds stop inside CloudKit.
+        #if targetEnvironment(simulator)
+        return false
+        #elseif os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil),
+              SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-services" as CFString, nil) != nil else { return false }
+        #endif
+        #endif
+        let answer = OSAllocatedUnfairLock(initialState: false), done = DispatchSemaphore(value: 0)
+        CKContainer(identifier: "iCloud.app.ceciliasnotes").accountStatus { status, _ in
+            answer.withLock { $0 = status == .available || status == .temporarilyUnavailable }
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 1) == .success && answer.withLock { $0 }
+    }
 }
 
 extension ModelContainer {
@@ -70,15 +95,6 @@ extension ModelContainer {
     /// `CloudSyncManager`.
     static let swiftDataCloudKitDisabledKey = "ceciliasnotes.swiftdata.cloudkitDisabled"
     static let dirtyLaunchStreakKey = "ceciliasnotes.swiftdata.dirtyLaunchStreak"
-
-    /// Clears the dirty-launch counter and user disable flag so the
-    /// next relaunch can open the CloudKit-backed container again.
-    static func prepareCloudKitRecoveryRelaunch() {
-        let defaults = UserDefaults.standard
-        defaults.set(0, forKey: dirtyLaunchStreakKey)
-        defaults.set(false, forKey: swiftDataCloudKitDisabledKey)
-        defaults.synchronize()
-    }
 
     /// Truncate the SQLite WAL log before SwiftData opens the store.
     /// Safe to call when the WAL sidecar is absent (no-op). Call from a
@@ -194,8 +210,10 @@ extension ModelContainer {
         // Signed out of iCloud: open the same notes without it. Apple's sync
         // erases the local copy at the next launch after signing out, along
         // with anything it had not uploaded yet.
-        let signedOut = FileManager.default.ubiquityIdentityToken == nil
-        if !isUITesting, !signedOut { StoreRecovery.keepCopyIfAccountChanged(storeURL) }
+        let signedOut = !isUITesting && !disabledByUser && !CloudKitContainerState.isSignedIn()
+        if !isUITesting, !signedOut {
+            StoreRecovery.keepCopyIfAccountChanged(storeURL, account: FileManager.default.ubiquityIdentityToken ?? "no iCloud Drive" as NSString)
+        }
 
         if isUITesting || disabledByUser || autoFallback || signedOut {
             #if DEBUG
@@ -212,6 +230,7 @@ extension ModelContainer {
             CloudKitContainerState.status = (isUITesting || disabledByUser)
                 ? .localOnlyIntentional
                 : .localOnlyFallback
+            CloudKitContainerState.signedOut = signedOut
             return try StoreRecovery.open(storeURL, schema: schema)
         }
 
@@ -223,6 +242,7 @@ extension ModelContainer {
             url: storeURL,
             cloudKitDatabase: .private("iCloud.app.ceciliasnotes")
         )
+        CloudEvents.listen()
         do {
             let container = try ModelContainer(
                 for: schema,

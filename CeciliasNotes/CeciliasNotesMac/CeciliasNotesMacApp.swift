@@ -12,6 +12,9 @@ struct CeciliasNotesMacApp: App {
     @State private var showOnboarding: Bool
 
     init() {
+        #if DEBUG
+        CloudSchemaTool.runIfRequested()
+        #endif
         PersonalIdentity.startCloudSync()
         // Uses the name from the user's other device, if there is one.
         PersonalIdentity.adoptCloudName()

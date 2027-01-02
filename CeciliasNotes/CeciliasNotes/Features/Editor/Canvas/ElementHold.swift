@@ -1,4 +1,5 @@
 import Combine
+import PencilKit
 import SwiftData
 import SwiftUI
 import UIKit
@@ -29,6 +30,7 @@ final class ElementHold: NSObject, UIGestureRecognizerDelegate, UIEditMenuIntera
     private let press = UILongPressGestureRecognizer()
     private lazy var menu = UIEditMenuInteraction(delegate: self)
     private var held: Held?
+    private var byPencil = false
     private var menuElement: PageElement?
     private var scroller: CADisplayLink?
     private var watching: Set<AnyCancellable> = []
@@ -43,8 +45,6 @@ final class ElementHold: NSObject, UIGestureRecognizerDelegate, UIEditMenuIntera
         super.init()
         press.minimumPressDuration = 0.35
         press.allowableMovement = 8
-        // The Pencil writes; only fingers pick things up.
-        press.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         press.delegate = self
         press.addTarget(self, action: #selector(pressed))
         scrollView.addGestureRecognizer(press)
@@ -114,24 +114,26 @@ final class ElementHold: NSObject, UIGestureRecognizerDelegate, UIEditMenuIntera
         var view = touch.view
         while let current = view {
             if (current as? UITextView)?.isFirstResponder == true { return false }
+            // The Pencil writes, and must never wait for this.
+            if touch.type == .pencil, current is PKCanvasView { return false }
             view = current.superview
         }
+        byPencil = touch.type == .pencil
         return true
     }
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         held = nil
         let tool = viewModel.selectedTool
-        // These draw with the finger.
-        guard !tool.isLassoMode, !tool.isShapeMode,
-              !(tool.isDrawingTool && fingerDraws()),
-              let contentView, let page = pageAt(gesture.location(in: contentView)) else { return false }
+        // These draw. Nothing can be drawn on a recording, so it always moves.
+        let draws = byPencil || tool.isLassoMode || tool.isShapeMode || (tool.isDrawingTool && fingerDraws())
+        guard let contentView, let page = pageAt(gesture.location(in: contentView)) else { return false }
         let point = gesture.location(in: page.view)
         let lasso = LassoSelectionState.shared
         if lasso.hasSelection, lasso.pageId == page.pageId, lasso.selectionBounds.insetBy(dx: -32, dy: -32).contains(point) {
             return false
         }
-        guard let element = Self.element(at: point, pageId: page.pageId, pageSize: page.view.bounds.size),
+        guard let element = Self.element(at: point, pageId: page.pageId, pageSize: page.view.bounds.size, kinds: draws ? [.audio] : nil),
               // With its handles showing it can already be dragged.
               element.id != ElementLift.shared.selectedId,
               !RecordingSession.shared.isRecording(into: element.id) else { return false }

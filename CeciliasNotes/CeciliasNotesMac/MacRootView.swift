@@ -426,7 +426,7 @@ struct MacRootView: View {
                 .font(.system(size: 13, weight: .medium))
                 .accessibilityHidden(true)
 
-            Text("iCloud sync paused — notes from other devices won't appear until you restore sync.")
+            Text(CloudSyncManager.reason(signedOut: CloudKitContainerState.signedOut))
                 .font(.system(size: 12))
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)

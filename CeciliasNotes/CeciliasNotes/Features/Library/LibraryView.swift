@@ -736,7 +736,7 @@ struct LibraryView: View {
                 .font(.system(size: 13, weight: .medium))
                 .accessibilityHidden(true)
 
-            Text("iCloud sync off — notes from other devices won't appear here.")
+            Text(CloudSyncManager.reason(signedOut: CloudKitContainerState.signedOut))
                 .font(.system(size: 12, weight: .regular))
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -780,7 +780,7 @@ struct LibraryView: View {
         )
         .padding(.horizontal, CeciliasNotes.Spacing.md)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("iCloud sync unavailable. Notes from other devices won't appear here.")
+        .accessibilityLabel(CloudSyncManager.reason(signedOut: CloudKitContainerState.signedOut))
     }
 
     // MARK: Action strip (replaces the system nav bar)

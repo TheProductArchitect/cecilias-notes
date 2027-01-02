@@ -204,17 +204,6 @@ struct MacSettingsView: View {
         )
     }
 
-    private var cloudSyncStatusLabel: String {
-        switch cloudSync.syncStatus {
-        case .disabled: return "Disabled"
-        case .checking: return "Checking…"
-        case .upToDate: return "Up to date"
-        case .syncing: return "Syncing…"
-        case .waitingForNetwork: return "Waiting for network"
-        case .error(let message): return message
-        }
-    }
-
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
     }

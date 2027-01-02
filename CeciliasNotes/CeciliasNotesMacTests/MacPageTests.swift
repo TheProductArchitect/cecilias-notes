@@ -83,6 +83,70 @@ final class MacPageTests: XCTestCase {
         XCTAssertEqual(far.normalizedY, 0.7); XCTAssertEqual(photo.normalizedY, 0.15)
     }
 
+    private func order(_ page: Page) -> [UUID] { MacBlockMove.blocks(on: page.id).map(\.id) }
+
+    func test_movingARecording_ordersUndoesAndChangesPage() throws {
+        let (notebook, page) = try makePage()
+        let second = try storage.createPage(in: notebook, after: 1)
+        func text(_ y: Double, _ h: Double, _ p: Page) -> PageElement { add(.text, CGRect(x: 0.06, y: y, width: 0.88, height: h), to: p, in: notebook) { $0.textContent = TextContent(text: "a", source: .typed, size: .body) } }
+        let a = text(0.05, 0.2, page), b = text(0.26, 0.2, page), c = text(0.47, 0.4, page), other = text(0.05, 0.1, second)
+        let clip = add(.audio, CGRect(x: 0.1, y: 0.9, width: 0.8, height: 0.06), to: page, in: notebook) { _ in }
+        try storage.context.save()
+        let undo = UndoManager(); undo.groupsByEvent = false
+        func step(_ by: Int) { undo.beginUndoGrouping(); MacBlockMove.step(clip, by: by, pages: storage.fetchPages(in: notebook), undo: undo); undo.endUndoGrouping() }
+        let start = try positions(page)
+        step(-1); XCTAssertEqual(order(page), [a.id, b.id, clip.id, c.id])
+        XCTAssertGreaterThanOrEqual(c.normalizedY, clip.normalizedY + clip.normalizedHeight - 0.001, "the text under it makes room")
+        step(-1); step(-1); XCTAssertEqual(order(page), [clip.id, a.id, b.id, c.id])
+        step(-1); XCTAssertEqual(order(page).first, clip.id, "already at the very top")
+        while undo.canUndo { undo.undo() }
+        XCTAssertEqual(try positions(page), start, "undo puts everything back")
+        while undo.canRedo { undo.redo() }
+        XCTAssertEqual(order(page), [clip.id, a.id, b.id, c.id], "redo does it all again")
+        while undo.canUndo { undo.undo() }
+        XCTAssertEqual(try positions(page), start, "and undo again")
+        undo.redo(); XCTAssertEqual(order(page), [a.id, b.id, clip.id, c.id])
+        step(1); step(1)
+        XCTAssertEqual(order(second), [clip.id, other.id], "past the end goes to the next page"); XCTAssertEqual(order(page), [a.id, b.id, c.id])
+        step(-1); XCTAssertEqual(order(page), [a.id, b.id, c.id, clip.id])
+    }
+
+    /// The real gesture, with mouse events sent to a window.
+    func test_draggingARecording_movesIt() async throws {
+        let (notebook, page) = try oneOfEverything()
+        let clip = add(.audio, CGRect(x: 0.1, y: 0.6, width: 0.8, height: 0.06), to: page, in: notebook) { $0.audioContent = AudioContent(filename: "none.m4a", durationSeconds: 9) }
+        try storage.context.save()
+        XCTAssertEqual(order(page).last, clip.id)
+        let places = MacBlockPlaces()
+        let view = MacDocModeView(
+            notebook: notebook, pages: storage.fetchPages(in: notebook), selectedPageID: .constant(page.id), editingBlockID: .constant(nil), selectedElementID: .constant(nil),
+            editorScrollOffset: .constant(0), pendingHandoffScrollOffset: .constant(nil), editorZoom: 1, places: places
+        )
+        .environmentObject(storage).environmentObject(MacRichTextController()).environment(\.theme, .default).modelContainer(storage.container)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 2200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: view); host.frame = NSRect(x: 0, y: 0, width: 900, height: 2200); window.contentView = host
+        window.alphaValue = 0; window.orderBack(nil); defer { window.orderOut(nil) }
+        for _ in 0..<15 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(80)) }
+        let frame = try XCTUnwrap(places.blocks[clip.id]), paper = try XCTUnwrap(places.pages[page.id])
+        // The column starts 48 under the top; the track is at the right of the row.
+        for (name, x) in [("time label", 60.0), ("progress bar", 300.0)] {
+            let from = try XCTUnwrap(places.blocks[clip.id]).midY
+            func send(_ type: NSEvent.EventType, _ y: CGFloat) async throws {
+                let point = NSPoint(x: (900 - paper.width) / 2 + frame.minX - paper.minX + x, y: 2200 - 48 - y)
+                window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            let up = name == "time label", end = up ? paper.minY + 20 : paper.maxY - 30
+            try await send(.leftMouseDown, from)
+            for i in 1...12 { try await send(.leftMouseDragged, from + (end - from) * CGFloat(i) / 12) }
+            try await send(.leftMouseUp, end)
+            for _ in 0..<8 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(60)) }
+            XCTAssertEqual(up ? order(page).first : order(page).last, clip.id, "dragged by its \(name)")
+        }
+        window.contentView = nil
+    }
+
     /// Exported, everything is where it was placed.
     func test_export_drawsEverythingInPlace() async throws {
         let (notebook, page) = try oneOfEverything()

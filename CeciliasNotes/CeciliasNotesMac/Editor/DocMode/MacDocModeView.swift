@@ -16,6 +16,7 @@ struct MacDocModeView: View {
     var editorZoom: CGFloat
     var topChromeInset: CGFloat = 0
     var onWritingBegan: () -> Void = {}
+    @State var places = MacBlockPlaces()
 
     @Environment(\.theme) private var theme
     @EnvironmentObject private var storage: StorageService
@@ -35,6 +36,7 @@ struct MacDocModeView: View {
                             editingBlockID: $editingBlockID,
                             selectedElementID: $selectedElementID,
                             editorZoom: editorZoom,
+                            places: places,
                             onInsertTextAt: { location in insertTextBlock(on: page, at: location) },
                             onWritingBegan: onWritingBegan
                         )
@@ -42,6 +44,7 @@ struct MacDocModeView: View {
                     }
                     addPageFooter
                 }
+                .coordinateSpace(.named(MacBlockPlaces.space))
                 .frame(maxWidth: MacDocLayout.contentColumnWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, MacDocLayout.horizontalGutter)
@@ -214,12 +217,15 @@ private struct MacDocPageSection: View {
     @Binding var editingBlockID: UUID?
     @Binding var selectedElementID: UUID?
     let editorZoom: CGFloat
+    let places: MacBlockPlaces
     let onInsertTextAt: (CGPoint) -> Void
     var onWritingBegan: () -> Void = {}
 
     @Environment(\.theme) private var theme
     @EnvironmentObject private var storage: StorageService
     @Query private var elements: [PageElement]
+    /// The block being dragged, which shows above the other pages.
+    @State private var carried: UUID?
 
     private static let fitWidth: CGFloat = 680
 
@@ -230,6 +236,7 @@ private struct MacDocPageSection: View {
         editingBlockID: Binding<UUID?>,
         selectedElementID: Binding<UUID?>,
         editorZoom: CGFloat,
+        places: MacBlockPlaces,
         onInsertTextAt: @escaping (CGPoint) -> Void,
         onWritingBegan: @escaping () -> Void = {}
     ) {
@@ -239,6 +246,7 @@ private struct MacDocPageSection: View {
         _editingBlockID = editingBlockID
         _selectedElementID = selectedElementID
         self.editorZoom = editorZoom
+        self.places = places
         self.onInsertTextAt = onInsertTextAt
         self.onWritingBegan = onWritingBegan
         let pid = page.id
@@ -273,6 +281,8 @@ private struct MacDocPageSection: View {
                 .scaleEffect(displaySize.width / page.pageSize.pointSize.width, anchor: .topLeading)
                 .frame(width: displaySize.width, height: displaySize.height, alignment: .topLeading)
                 .frame(maxHeight: .infinity, alignment: .top)
+                .background(theme.pageBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: MacDocPageLayout.blockSpacing) {
@@ -317,13 +327,21 @@ private struct MacDocPageSection: View {
         // may need more than a sheet, so the sheet grows and hides nothing.
         .frame(width: displaySize.width, alignment: .topLeading)
         .frame(minHeight: displaySize.height, alignment: .top)
-        .background(theme.pageBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(theme.pageBackground)
+                .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .stroke(theme.borderSubtle, lineWidth: 1)
+                .allowsHitTesting(false)
         )
-        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(MacBlockPlaces.space)) } action: {
+            places.pages[page.id] = $0
+        }
+        .onDisappear { places.pages[page.id] = nil }
+        .zIndex(carried == nil ? 0 : 1)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Page \(page.pageNumber)")
@@ -366,8 +384,9 @@ private struct MacDocPageSection: View {
         )
         .frame(maxWidth: contentWidth, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
+        .modifier(MacMovableBlock(element: element, places: places, isEditing: blockEditing, carried: $carried))
         .id(element.id)
-        .zIndex(blockEditing ? 50 : Double(element.zIndex))
+        .zIndex(carried == element.id ? 1000 : blockEditing ? 50 : Double(element.zIndex))
     }
 
     private var pageHasHandwriting: Bool {

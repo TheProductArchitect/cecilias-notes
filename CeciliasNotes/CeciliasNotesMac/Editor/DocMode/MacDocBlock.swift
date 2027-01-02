@@ -21,6 +21,7 @@ struct MacDocBlock: View {
 
     @Environment(\.theme) private var theme
     @EnvironmentObject private var storage: StorageService
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         Group {
@@ -240,6 +241,10 @@ struct MacDocBlock: View {
         if element.kind == .image, element.imageContent != nil {
             Button("Crop Image…") { isCroppingImage = true }
         }
+        if MacBlockMove.canMove(element) {
+            moveButton("Move Up", by: -1)
+            moveButton("Move Down", by: 1)
+        }
         Button("Delete Block", role: .destructive) {
             MacElementEditing.softDelete(element, context: storage.context)
         }
@@ -262,6 +267,12 @@ struct MacDocBlock: View {
                 )
             }
         }
+    }
+
+    private func moveButton(_ title: String, by step: Int) -> some View {
+        let pages = storage.fetchPages(in: notebook)
+        return Button(title) { MacBlockMove.step(element, by: step, pages: pages, undo: undoManager) }
+            .disabled(MacBlockMove.stepTarget(element, by: step, pages: pages) == nil)
     }
 
     private func formatDuration(_ seconds: Double) -> String {
@@ -389,11 +400,12 @@ private struct MacDocAudioBlock: View {
                     .fill(theme.accent.opacity(0.7))
                     .frame(width: max(0, geo.size.width * fraction), height: 2)
             }
-            .frame(height: 2)
+            .frame(height: 12)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        guard !MacBlockMove.carries(value.translation) else { scrub = nil; return }
                         let f = min(1, max(0, value.location.x / geo.size.width))
                         scrub = f * total
                     }

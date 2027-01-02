@@ -191,6 +191,24 @@ final class RoughUITests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists, "holding something never opens the keyboard")
     }
 
+    /// A recording moves the same way whatever tool is chosen, also when
+    /// the finger draws.
+    func test_holdMovesARecordingWithEveryTool() throws {
+        try openThings(["-ceciliasnotes.canvas.fingerDrawingMode", "always"])
+        for (i, tool) in ["Pen", "Highlighter", "Eraser", "Lasso", "Shape", "Text", "Cursor"].enumerated() {
+            let button = app.buttons.matching(NSPredicate(format: "label ==[c] %@ OR label ==[c] %@", tool, tool + ", selected"))
+                .allElementsBoundByIndex.first { $0.frame.width > 1 && $0.frame.width < 100 }
+            print("CN-ROUGH \(tool) \(button == nil ? "has no button" : "chosen")")
+            button?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); sleep(1)
+            // Away from the top and bottom, where the page scrolls along.
+            let start = clip.frame.midY, by = i == 0 ? 0.35 : i % 2 == 1 ? -0.15 : 0.15
+            let middle = (start - page.minY) / page.height
+            on(0.5, middle).press(forDuration: 0.6, thenDragTo: on(0.5, middle + by), withVelocity: 300, thenHoldForDuration: 0.3); sleep(1)
+            shot("tool-\(tool)")
+            XCTAssertEqual(clip.frame.midY - start, by * page.height, accuracy: 30, "moved with \(tool)")
+        }
+    }
+
     /// The pixels of a thin band across the page.
     func look(at y: Double) -> Data? {
         let image = app.screenshot().image, scale = image.scale
@@ -237,12 +255,12 @@ final class RoughUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Audio recording'")).firstMatch
     }
     var page = CGRect.zero
-    func openThings() throws {
+    func openThings(_ extra: [String] = []) throws {
         let fm = FileManager.default
         try? fm.removeItem(atPath: setup.inbox)
         try fm.createDirectory(atPath: setup.inbox, withIntermediateDirectories: true)
         try fm.copyItem(atPath: "/tmp/cn-chaos/things.ceciliabook", toPath: "\(setup.inbox)/things.ceciliabook")
-        launch(try freshRoot("things"), ["-CNKeepShareInbox"])
+        launch(try freshRoot("things"), ["-CNKeepShareInbox"] + extra)
         // It opens by itself; a tap while it does would land on the page.
         if !clip.waitForExistence(timeout: 10) {
             let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'last modified'")).firstMatch
