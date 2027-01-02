@@ -378,6 +378,13 @@ struct ContinuousCanvasView: UIViewRepresentable {
         doubleTap.delegate = context.coordinator
         twoFingerDoubleTap.delegate = context.coordinator
         scrollView.addGestureRecognizer(doubleTap)
+        context.coordinator.elementHold = ElementHold(
+            viewModel: viewModel, scrollView: scrollView, contentView: contentView,
+            fingerDraws: { [weak coord = context.coordinator] in coord?.fingerDrawingEnabled ?? false },
+            pageAt: { [weak coord = context.coordinator] point in
+                coord?.hosts.first { $0.frame.contains(point) }.map { ($0.pageId, $0.renderer) }
+            }
+        )
         // NOTE: a single-tap "global dismiss" recognizer used to be
         // attached here to resign the keyboard on any tap outside a
         // UITextView. Even with `cancelsTouchesInView = false`, the
@@ -576,6 +583,8 @@ struct ContinuousCanvasView: UIViewRepresentable {
         }
 
         var hosts: [PageHostState] = []
+        /// Press and hold on anything placed on a page.
+        var elementHold: ElementHold?
         private var lastSnapshot: [UUID] = []     // page id list, for diffing
         /// Set while `makeUIView`'s deferred initial mount is
         /// pending — blocks `updateUIView` from duplicating it.
@@ -1210,6 +1219,8 @@ struct ContinuousCanvasView: UIViewRepresentable {
         }
 
         private func unmountOverlays(at i: Int) {
+            // What the finger holds must stay on screen.
+            if hosts.indices.contains(i), hosts[i].pageId == ElementLift.shared.pageId { return }
             guard hosts.indices.contains(i),
                   let overlaysHost = hosts[i].overlaysHost else { return }
             dlog("[Overlays] unmount idx=\(i) page=\(hosts[i].pageId.uuidString.prefix(8))")

@@ -89,6 +89,7 @@ struct PDFPageElementsOverlayView: View, Equatable {
         }
         .frame(width: pageSize.width, height: pageSize.height, alignment: .topLeading)
         .onAppear { reloadElements() }
+        .sharesSelection($selectedElementId) { id in cachedElements.contains { $0.id == id } }
         .onChange(of: inputs.selectedTool.identity) { _, newValue in
             if newValue != .cursor && newValue != .image {
                 selectedElementId = nil

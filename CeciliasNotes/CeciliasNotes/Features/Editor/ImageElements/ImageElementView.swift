@@ -99,17 +99,6 @@ struct ImageElementView: View {
                         if !isSelected { isSelected = true }
                     }
                 )
-                .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.35).onEnded { _ in
-                        // Select on long-press too. A press held past
-                        // the long-press threshold does NOT also fire
-                        // the simultaneous `TapGesture`, so without
-                        // this a slow press never selects the image —
-                        // and the drag gesture (gated on `isSelected`)
-                        // never attaches, so the image can't be moved.
-                        if !isSelected { isSelected = true }
-                    }
-                )
                 // Simultaneous: with `.gesture` the drag waits for the tap to fail
                 // and the element only jumps into place on release.
                 .simultaneousGesture(isSelected ? imageDragGesture : nil)
@@ -253,6 +242,7 @@ struct ImageElementView: View {
         rotationHandle(imageRect: imageRect)
 
         floatingToolbar()
+            .fingerSized()
             .position(
                 x: imageRect.midX,
                 y: max(14, imageRect.minY - Self.toolbarGap - 14)

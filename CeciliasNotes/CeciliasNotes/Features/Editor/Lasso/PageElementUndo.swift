@@ -124,7 +124,7 @@ enum PageElementUndo {
     /// Fire the per-kind change notification so the right overlay
     /// re-fetches. Stroke elements aren't covered here — PencilKit
     /// owns their undo path natively.
-    private static func postRefreshNotification(for kind: ElementKind) {
+    static func postRefreshNotification(for kind: ElementKind) {
         switch kind {
         case .shape:
             NotificationCenter.default.post(name: .shapeElementsChanged, object: nil)
@@ -138,7 +138,9 @@ enum PageElementUndo {
             NotificationCenter.default.post(name: .audioElementsChanged, object: nil)
         case .highlight:
             NotificationCenter.default.post(name: .highlightElementsChanged, object: nil)
-        case .stroke, .pdfPage:
+        case .pdfPage:
+            NotificationCenter.default.post(name: .pdfPageElementsChanged, object: nil)
+        case .stroke:
             break
         }
     }

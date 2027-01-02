@@ -91,7 +91,6 @@ struct StickyNoteElementsOverlayView: View, Equatable {
                         isSelected: bindingForSelected(elementId: element.id),
                         isEditing:  bindingForEditing(elementId: element.id),
                         onDelete:        { delete(element) },
-                        onRequestSelect: { handleLongPress(element) },
                         onRequestEdit:   { handleTap(element) }
                     )
                 }
@@ -99,6 +98,7 @@ struct StickyNoteElementsOverlayView: View, Equatable {
         }
         .frame(width: pageSize.width, height: pageSize.height, alignment: .topLeading)
         .onAppear { reloadElements() }
+        .sharesSelection($selectedId, typing: $editingId) { id in cachedElements.contains { $0.id == id } }
         .onChange(of: inputs.selectedTool.identity) { _, newValue in
             // Tool change away from interactive tools clears selection /
             // editing state, mirroring `TextElementsOverlayView`.
@@ -146,14 +146,6 @@ struct StickyNoteElementsOverlayView: View, Equatable {
     private func handleTap(_ element: PageElement) {
         selectedId = element.id
         editingId  = element.id
-    }
-
-    /// Long-press on an existing sticky — surfaces selection chrome
-    /// without dropping the keyboard. Lets the user re-colour or
-    /// delete without entering edit mode.
-    private func handleLongPress(_ element: PageElement) {
-        selectedId = element.id
-        editingId  = nil
     }
 
     private func exitEditAndDeselect() {

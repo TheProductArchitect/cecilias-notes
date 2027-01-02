@@ -169,6 +169,105 @@ final class RoughUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    /// Every kind of thing on a page is handled the same way: press and
+    /// hold moves it, and a hold let go in place offers Delete.
+    /// `/tmp/cn-chaos/things.ceciliabook` has one of each on two pages.
+    func test_holdMovesAndDeletesEverything() throws {
+        try openThings()
+        let places: [(String, Double, Double)] = [("recording", 0.5, 0.08), ("text", 0.2, 0.18), ("photo", 0.25, 0.32),
+                                                  ("sticky", 0.7, 0.32), ("shape", 0.25, 0.51), ("pdf", 0.7, 0.55)]
+        for (name, x, y) in places {
+            let end = (name == "recording" || name == "text") ? x : 0.5
+            let oldBefore = look(at: y), newBefore = look(at: 0.84)
+            on(x, y).press(forDuration: 0.6, thenDragTo: on(end, 0.84), withVelocity: 300, thenHoldForDuration: 0.3); sleep(1)
+            shot("hold-\(name)-moved")
+            XCTAssertNotEqual(look(at: y), oldBefore, "\(name) left its old place")
+            XCTAssertNotEqual(look(at: 0.84), newBefore, "\(name) is where it was dropped")
+            XCTAssertTrue(menuOpens(at: on(end, 0.84)), "\(name) has a menu"); shot("hold-\(name)-menu")
+            let delete = menuItem("Delete"); if delete.exists { delete.tap(); sleep(1) }
+            XCTAssertEqual(look(at: 0.84), newBefore, "\(name) was deleted")
+        }
+        shot("hold-empty")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "holding something never opens the keyboard")
+    }
+
+    /// The pixels of a thin band across the page.
+    private func look(at y: Double) -> Data? {
+        let image = app.screenshot().image, scale = image.scale
+        let band = CGRect(x: page.minX + 0.08 * page.width, y: page.minY + (y - 0.035) * page.height, width: 0.84 * page.width, height: 0.07 * page.height)
+        return image.cgImage?.cropping(to: band.applying(CGAffineTransform(scaleX: scale, y: scale)).integral).flatMap { UIImage(cgImage: $0).pngData() }
+    }
+
+    func test_holdAndTheRestOfThePage() throws {
+        try openThings()
+        // Flicking over a recording scrolls.
+        let first = clip.frame
+        on(0.6, 0.08).press(forDuration: 0.02, thenDragTo: on(0.6, -0.04), withVelocity: .default, thenHoldForDuration: 0.1); sleep(1); shot("rest-scrolled")
+        XCTAssertLessThan(clip.frame.minY, first.minY - 30, "a quick drag scrolls the page")
+        for _ in 0..<2 { on(0.5, 0.6).press(forDuration: 0.02, thenDragTo: on(0.5, 0.9), withVelocity: .default, thenHoldForDuration: 0); sleep(1) }
+        shot("rest-back"); measure()
+        on(0.6, 0.08).press(forDuration: 0.02, thenDragTo: on(0.32, 0.08), withVelocity: .default, thenHoldForDuration: 0); sleep(1); shot("rest-seeked")
+        // A tap plays, another pauses.
+        on(0.14, 0.08).tap()
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 5), "a tap plays"); shot("rest-playing")
+        on(0.14, 0.08).tap()
+        XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 5), "another pauses")
+        // Adjust shows handles; a tap beside hides them.
+        XCTAssertTrue(menuOpens(at: on(0.25, 0.32))); if menuItem("Adjust").exists { menuItem("Adjust").tap() }; sleep(1); shot("rest-adjust-photo")
+        on(0.5, 0.95).tap(); sleep(1); shot("rest-adjust-done")
+        on(0.7, 0.32).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on a sticky note types in it"); app.typeText("more "); shot("rest-sticky")
+        on(0.1, 0.62).tap(); sleep(1); on(0.25, 0.32).tap(); sleep(1); shot("rest-photo-tapped")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a tap on a photo does not start text")
+        on(0.1, 0.62).tap(); sleep(1)
+        if isPhone {
+            on(0.2, 0.75).tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the page types again"); app.typeText("new"); shot("rest-text")
+            on(0.2, 0.68).tap(); sleep(1)
+        }
+        // Held at the bottom edge the page moves along, onto the next page.
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97))
+        on(0.5, 0.08).press(forDuration: 0.6, thenDragTo: bottom, withVelocity: 300, thenHoldForDuration: 3.5); sleep(2); shot("rest-carried")
+        XCTAssertTrue(clip.exists && app.frame.intersects(clip.frame), "the recording came along")
+        print("CN-ROUGH carried: \(first) -> \(clip.frame)")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    private var clip: XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Audio recording'")).firstMatch
+    }
+    private var page = CGRect.zero
+    private func openThings() throws {
+        let fm = FileManager.default
+        try? fm.removeItem(atPath: setup.inbox)
+        try fm.createDirectory(atPath: setup.inbox, withIntermediateDirectories: true)
+        try fm.copyItem(atPath: "/tmp/cn-chaos/things.ceciliabook", toPath: "\(setup.inbox)/things.ceciliabook")
+        launch(try freshRoot("things"), ["-CNKeepShareInbox"]); sleep(4)
+        if !clip.exists {
+            let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'last modified'")).firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 10)); card.tap()
+        }
+        XCTAssertTrue(clip.waitForExistence(timeout: 12)); sleep(2); shot("things")
+        measure()
+    }
+    private func measure() {
+        // The recording is 0.8 of an A4 page wide and sits at 0.05 of its height.
+        let f = clip.frame, zoom = f.width / (595 * 0.8)
+        page = CGRect(x: f.midX - 595 * zoom / 2, y: f.midY - (0.05 * 842 + 25) * zoom, width: 595 * zoom, height: 842 * zoom)
+        print("CN-ROUGH page \(page) clip \(f) screen \(app.frame.size)")
+    }
+    private func on(_ x: Double, _ y: Double) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: page.minX + x * page.width, dy: page.minY + y * page.height))
+    }
+    private func menuItem(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)", name,
+            XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
+    }
+    private func menuOpens(at point: XCUICoordinate) -> Bool {
+        point.press(forDuration: 0.7)
+        return menuItem("Delete").waitForExistence(timeout: 1.5)
+    }
+
     private func openSidebar() { app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'sidebar'")).firstMatch.tap(); sleep(1) }
     private func closeSheet() {
         if app.keyboards.firstMatch.exists { app.typeText("\n"); usleep(600_000) }

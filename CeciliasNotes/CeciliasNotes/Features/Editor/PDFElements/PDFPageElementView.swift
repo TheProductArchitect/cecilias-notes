@@ -56,7 +56,7 @@ struct PDFPageElementView: View {
             // the post-mortem on why post-position gestures fail
             // to fire on iPad OS 26.
             PDFPageDataView(content: content)
-                .rotationEffect(.radians(element.rotation))
+                .elementRotation(elementId: element.id, radians: element.rotation)
                 .frame(width: displayed.width, height: displayed.height)
                 .contentShape(Rectangle())
                 .simultaneousGesture(
@@ -144,6 +144,7 @@ struct PDFPageElementView: View {
         cornerHandle(.bottomRight, at: CGPoint(x: rect.maxX, y: rect.maxY))
 
         floatingToolbar()
+            .fingerSized()
             .position(
                 x: rect.midX,
                 y: max(14, rect.minY - Self.toolbarGap - 14)

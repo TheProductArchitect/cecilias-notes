@@ -614,18 +614,22 @@ final class LassoUITests: XCTestCase {
         let clip = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH 'Audio recording'")).firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 12))
-        selectTool(named: "Cursor", in: app)
+        // Press, hold, drag; no cursor needed. (Not the pen: without a
+        // Pencil, as here, the finger draws.)
+        selectTool(named: "Text", in: app)
         Thread.sleep(forTimeInterval: 1)
 
         let before = clip.frame
         let start = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: before.maxX - 40, dy: before.midY))
-        start.tap()
-        Thread.sleep(forTimeInterval: 0.5)
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 240)),
-                    withVelocity: 60, thenHoldForDuration: 0.5)
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 240)),
+                    withVelocity: 200, thenHoldForDuration: 0.5)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(clip.frame.midY - before.midY, 240, accuracy: 15)
+
+        app.buttons["arrow.uturn.backward"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(clip.frame.midY, before.midY, accuracy: 3, "undo puts it back")
     }
 
     /// The keyboard opens every time, for text and for sticky notes.

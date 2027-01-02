@@ -10,10 +10,9 @@ import SwiftUI
 ///     nature — a tap on a sticky drops the keyboard immediately
 ///     rather than requiring a tap-to-select then tap-to-edit
 ///     two-step. Documented in Step 7 design notes.
-///   • **Long-press-to-select.** The "manipulate without editing"
-///     gesture is long-press: it surfaces the selection chrome
-///     (color picker + delete + resize handles + drag) without
-///     entering the keyboard. Tap edits; long-press selects.
+///   • **Press and hold** moves it or shows its menu, like every other
+///     element (`ElementHold`); "Adjust" there shows the colours and
+///     resize handles.
 ///
 /// Step 7.1: selection chrome adds drag-to-move (card body) and
 /// four corner-resize handles. Resize is **not aspect-locked** —
@@ -31,7 +30,6 @@ struct StickyNoteElementView: View {
     @Binding var isSelected: Bool
     @Binding var isEditing: Bool
     let onDelete: () -> Void
-    let onRequestSelect: () -> Void
     let onRequestEdit: () -> Void
 
     @Environment(\.theme) private var theme
@@ -95,46 +93,9 @@ struct StickyNoteElementView: View {
                         onRequestEdit()
                     }
                 )
-                // Long-press-then-drag: selecting and moving are a single
-                // continuous gesture so the user can press-hold-drag
-                // without lifting their finger. Long press alone selects
-                // (shows chrome); long press followed by drag moves the card.
-                .highPriorityGesture(
-                    LongPressGesture(minimumDuration: 0.35)
-                        .sequenced(before: DragGesture(minimumDistance: 4, coordinateSpace: .named(PageOverlaysContainer.dragSpace)))
-                        .onChanged { value in
-                            switch value {
-                            case .first(true):
-                                // Long press confirmed — select without editing.
-                                onRequestSelect()
-                            case .second(true, let drag?):
-                                if !isSelected { onRequestSelect() }
-                                dragOffset = drag.translation
-                            default:
-                                break
-                            }
-                        }
-                        .onEnded { value in
-                            switch value {
-                            case .first(true):
-                                onRequestSelect()
-                            case .second(true, let drag?):
-                                onRequestSelect()
-                                commitBodyDrag(drag.translation)
-                            default:
-                                break
-                            }
-                            dragOffset = .zero
-                        }
-                )
-                // Once the sticky IS selected, a plain drag of the
-                // card body moves it. Without this, the only way to
-                // move a sticky was the press-hold-then-drag-in-one-
-                // motion path above — selecting first (via long
-                // press) and then dragging silently did nothing
-                // because the sequenced gesture wouldn't re-arm.
-                // `minimumDistance: 4` keeps a clean tap (→ edit)
-                // from being mistaken for a no-op drag.
+                // Once its handles show, a plain drag of the card moves it.
+                // `minimumDistance: 4` keeps a clean tap (→ edit) from being
+                // mistaken for a no-op drag.
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 4, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
                         .onChanged { value in
@@ -397,42 +358,7 @@ struct StickyNoteElementView: View {
 
     // MARK: - Gestures
 
-    /// Card-body drag — only active when selected AND not editing.
-    /// Conflicts with text editing are prevented by the
-    /// `(isSelected && !isEditing) ? bodyDragGesture : nil` ternary
-    /// at the call site.
-    private var bodyDragGesture: some Gesture {
-        // `.global` coordinate space — the gesture drives the same
-        // view's `.position` via `dragOffset`; a local-space drag
-        // feeds back on itself as the view moves under the finger,
-        // causing the jittery non-smooth move.
-        DragGesture(minimumDistance: 2, coordinateSpace: .named(PageOverlaysContainer.dragSpace))
-            .onChanged { value in
-                if dragOffset == .zero {
-                }
-                dragOffset = value.translation
-            }
-            .onEnded { value in
-                let dxNorm = value.translation.width  / pageSize.width
-                let dyNorm = value.translation.height / pageSize.height
-                let newX = element.normalizedX + Double(dxNorm)
-                let newY = element.normalizedY + Double(dyNorm)
-                // Clamp so the card stays inside the page.
-                let maxX = 1 - element.normalizedWidth
-                let maxY = 1 - element.normalizedHeight
-                LassoTransformUndo.withUndo(
-                    elementId: element.id, actionName: "Move Sticky Note"
-                ) {
-                    element.normalizedX = max(0, min(maxX, newX))
-                    element.normalizedY = max(0, min(maxY, newY))
-                    element.updatedAt   = Date()
-                }
-                dragOffset = .zero
-            }
-    }
-
-    /// Commit a completed drag translation to the model. Called from
-    /// the long-press-sequenced drag gesture on the card body.
+    /// Commit a completed drag translation to the model.
     private func commitBodyDrag(_ translation: CGSize) {
         let dxNorm = translation.width  / pageSize.width
         let dyNorm = translation.height / pageSize.height

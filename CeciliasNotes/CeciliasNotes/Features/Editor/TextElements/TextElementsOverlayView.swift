@@ -113,6 +113,7 @@ struct TextElementsOverlayView: View, Equatable {
         }
         .frame(width: pageSize.width, height: pageSize.height, alignment: .topLeading)
         .onAppear { reloadElements() }
+        .sharesSelection($selectedId, typing: $editingId) { id in cachedElements.contains { $0.id == id } }
         .onChange(of: inputs.selectedTool.identity) { _, newValue in
             // Switching to a tool that doesn't allow interaction
             // clears selection / editing state. Switching within
@@ -204,17 +205,6 @@ struct TextElementsOverlayView: View, Equatable {
                     )
                     .onTapGesture {
                         handleElementTap(element: element)
-                    }
-                    .onLongPressGesture(minimumDuration: 0.35) {
-                        // Long-press selects without entering edit, giving
-                        // the move gesture a chance to fire while the
-                        // finger is still down (mirrors ImageElementView).
-                        if inputs.selectedTool.isCursorMode {
-                            selectedId = element.id
-                            // Do not set editingId — leave the block in
-                            // the "selected, not editing" state so the
-                            // drag gesture on TextElementView activates.
-                        }
                     }
             }
 
@@ -380,6 +370,14 @@ struct TextElementsOverlayView: View, Equatable {
         let wasEditing = editingId != nil
         exitEditAndDeselect()
         if !wasEditing, inputs.selectedTool.isTextMode {
+            // The iPhone is always typing: a tap on a photo or a sticky note
+            // is meant for it, not for new text on top.
+            if DeviceCapabilities.isPhoneIdiom, let element = ElementHold.element(
+                at: location, pageId: pageId, pageSize: pageSize, kinds: [.stickyNote, .image]
+            ) {
+                ElementHold.adjust(element, in: viewModel, typing: element.kind == .stickyNote)
+                return
+            }
             createNewElement(at: location)
         }
     }

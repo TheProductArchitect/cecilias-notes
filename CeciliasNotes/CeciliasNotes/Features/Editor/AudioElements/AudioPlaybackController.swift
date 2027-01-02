@@ -133,42 +133,6 @@ final class AudioPlaybackController: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - DEBUG direct play
-
-    /// Bypass every layer of the normal flow and play the file
-    /// directly with the minimum possible session setup. Wired to
-    /// a long-press on the play button (`AudioElementView`) so the
-    /// user can compare: if normal tap doesn't work but long-press
-    /// does, the regression is in the controller flow rather than
-    /// the file / session / hardware layer.
-    func debugPlayDirectly(url: URL) {
-        #if DEBUG
-        dlog("[AudioPlayback] debugPlayDirectly entered, url=\(url.lastPathComponent)")
-        let exists = FileManager.default.fileExists(atPath: url.path)
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? -1
-        dlog("[AudioPlayback] debugPlayDirectly file exists=\(exists), size=\(size)")
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-            try AVAudioSession.sharedInstance().setActive(true)
-            dlog("[AudioPlayback] debugPlayDirectly session configured")
-            let p = try AVAudioPlayer(contentsOf: url)
-            p.delegate = self
-            p.prepareToPlay()
-            let didPlay = p.play()
-            dlog("[AudioPlayback] debugPlayDirectly player.play() = \(didPlay), duration=\(p.duration)")
-            // Hold a strong reference so the AVAudioPlayer survives.
-            self.player = p
-            self.loadedURL = url
-            self.duration = p.duration
-            self.currentTime = 0
-            self.isPlaying = didPlay
-            if didPlay { startTimer() }
-        } catch {
-            dlog("[AudioPlayback] debugPlayDirectly threw: \(error)")
-        }
-        #endif
-    }
-
     func seek(to seconds: Double) {
         guard let player else { return }
         let clamped = max(0, min(player.duration, seconds))

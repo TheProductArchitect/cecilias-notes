@@ -79,6 +79,7 @@ struct LassoRotationPreviewModifier: ViewModifier {
 
     @ObservedObject private var selection = LassoSelectionState.shared
     @ObservedObject private var liveDrag  = LassoLiveDrag.shared
+    @ObservedObject private var lift      = ElementLift.shared
 
     private var liveDelta: Double {
         guard liveDrag.isManipulating,
@@ -89,7 +90,12 @@ struct LassoRotationPreviewModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.rotationEffect(.radians(committed + liveDelta), anchor: .center)
+        let lifted = lift.elementId == elementId
+        content
+            .rotationEffect(.radians(committed + liveDelta), anchor: .center)
+            .scaleEffect(lifted ? 1.04 : 1)
+            .animation(.easeOut(duration: 0.15), value: lifted)
+            .offset(lifted ? lift.offset : .zero)
     }
 }
 

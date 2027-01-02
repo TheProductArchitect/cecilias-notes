@@ -96,6 +96,7 @@ struct ImageElementsOverlayView: View, Equatable {
         }
         .frame(width: pageSize.width, height: pageSize.height, alignment: .topLeading)
         .onAppear { reloadElements() }
+        .sharesSelection($selectedElementId) { id in cachedElements.contains { $0.id == id } }
         .onChange(of: inputs.selectedTool.identity) { _, newValue in
             // Switching to a tool that doesn't allow interaction
             // clears the selection chrome.

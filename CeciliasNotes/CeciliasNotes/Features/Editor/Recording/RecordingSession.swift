@@ -33,6 +33,16 @@ final class RecordingSession: ObservableObject {
     static let shared = RecordingSession()
 
     @Published private(set) var state: State = .idle
+
+    /// True while sound is being recorded into this element.
+    func isRecording(into elementId: UUID) -> Bool {
+        switch state {
+        case .voiceNote(let context): return context.audioElementId == elementId
+        case .dictation(let context): return context.audioElementId == elementId
+        case .idle:                   return false
+        }
+    }
+
     /// Elapsed time since the recording started, ticking at ~10 Hz.
     /// Lives on its own object on purpose: publishing it from the
     /// session re-rendered every view that observes the session ten

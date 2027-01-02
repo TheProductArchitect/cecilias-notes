@@ -315,6 +315,11 @@ is unit-testable without a live `UIScrollView` (see
 `MagneticSnapMathTests`); `ContinuousCanvasView` is a thin adapter that
 feeds it scroll geometry and page frames.
 
+- **Press and hold** (`ElementHold`). One recogniser on the canvas scroll
+  view handles every element kind, whatever the tool: a tap uses the
+  element, press and hold lifts it to follow the finger, and a hold let
+  go in place shows its menu, ending in Delete. Resize and rotate handles
+  are behind Adjust. Don't add long presses to element views.
 - **Cross-page element hand-off** (`resolveCrossPage`). Dragging an
   image/shape/sticky off the top or bottom of its page hands it to a
   sibling page. Strict containment when the drop lands inside a page;
