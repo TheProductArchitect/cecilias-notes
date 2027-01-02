@@ -150,12 +150,9 @@ struct CustomisePanel: View {
         .transition(.move(edge: .top).combined(with: .opacity))
         .onAppear {
             titleBuffer = viewModel.notebook.title
-            // Always auto-focus the name field on open — the panel's
-            // primary intent is "edit this notebook's identity," so
-            // surfacing the keyboard immediately removes the extra
-            // tap that the duplicate-title-row design used to mask.
-            // The pending-focus flag is still consumed so the call
-            // site doesn't think it has work left to do.
+            // A new notebook wants a name. Later the sheet is opened for
+            // its other choices, which the keyboard would cover.
+            guard viewModel.pendingCustomiseNameFocus else { return }
             viewModel.pendingCustomiseNameFocus = false
             DispatchQueue.main.async {
                 nameFieldFocused = true
@@ -503,6 +500,7 @@ struct CustomisePanel: View {
 
         return Button {
             viewModel.notebook.coverTone = tone
+            try? StorageService.shared.context.save()
             HapticManager.shared.toolSwitched()
         } label: {
             ZStack {
@@ -625,7 +623,7 @@ struct CustomisePanel: View {
                 }
             }
 
-            Text("applies to pages added after this")
+            Text("pages with notes keep their paper")
                 .font(.system(size: 9, weight: .regular).italic())
                 .foregroundStyle(theme.recessiveQuaternary)
         }

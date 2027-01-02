@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Picker for the eight `NotebookCoverTone` options.
@@ -100,7 +101,8 @@ struct CoverTonePickerView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             selected = tone
-            CoverToneStore.setTone(tone, for: notebook.id)
+            notebook.coverTone = tone
+            try? StorageService.shared.context.save()
             HapticManager.shared.toolSwitched()
             // Brief delay so the user sees the new selection ring
             // before the popover dismisses — avoids a flash-and-gone.

@@ -100,9 +100,10 @@ final class RichTextController: ObservableObject {
         if let para = attrs[.paragraphStyle] as? NSParagraphStyle {
             snap.alignment = RichTextAlignment.from(para.alignment)
         }
-        if let list = attrs[Self.listKey] as? String,
-           let mode = RichTextListMode(rawValue: list) {
-            snap.listMode = mode
+        switch NoteTextList.style(in: tv.text as NSString, at: range.location) {
+        case .bullet: snap.listMode = .bullet
+        case .numbered: snap.listMode = .numbered
+        case nil: snap.listMode = .none
         }
         if let fg = attrs[.foregroundColor] as? UIColor {
             // Treat "matches default ink" as nil so the swatch
@@ -130,7 +131,6 @@ final class RichTextController: ObservableObject {
 
     static let headingKey  = NSAttributedString.Key("ceciliasnotes.heading")
     static let sizeKey     = NSAttributedString.Key("ceciliasnotes.size")
-    static let listKey     = NSAttributedString.Key("ceciliasnotes.list")
 
     // MARK: - Character-level commands
 
@@ -260,44 +260,13 @@ final class RichTextController: ObservableObject {
 
     private func setListMode(_ mode: RichTextListMode) {
         guard let tv = textView else { return }
-        let storage = tv.textStorage
-        let selection = tv.selectedRange
-        let nsText = storage.string as NSString
-        let lineRange = nsText.lineRange(for: selection)
-
-        storage.beginEditing()
-        // Strip any existing list prefix on each line in range, then
-        // re-apply the new mode's prefix.
-        let plain = (storage.attributedSubstring(from: lineRange).string)
-        let lines = plain.components(separatedBy: "\n")
-        var rebuilt: [String] = []
-        var counter = 1
-        for line in lines {
-            let stripped = Self.stripListPrefix(line)
-            switch mode {
-            case .none:
-                rebuilt.append(stripped)
-            case .bullet:
-                rebuilt.append(stripped.isEmpty ? stripped : "• \(stripped)")
-            case .numbered:
-                rebuilt.append(stripped.isEmpty ? stripped : "\(counter). \(stripped)")
-                if !stripped.isEmpty { counter += 1 }
-            }
-        }
-        let joined = rebuilt.joined(separator: "\n")
-        // Preserve attributes from the first character in the line
-        // range so the rebuilt run inherits font/color.
-        var seedAttrs: [NSAttributedString.Key: Any] = [:]
-        if storage.length > 0, lineRange.location < storage.length {
-            seedAttrs = storage.attributes(at: lineRange.location, effectiveRange: nil)
-        }
-        seedAttrs[Self.listKey] = (mode == .none) ? nil : mode.rawValue
-        storage.replaceCharacters(
-            in: lineRange,
-            with: NSAttributedString(string: joined, attributes: seedAttrs)
-        )
-        storage.endEditing()
-        tv.selectedRange = NSRange(location: lineRange.location + joined.utf16.count, length: 0)
+        let typing = tv.typingAttributes
+        let style: NoteTextList.Style? = mode == .none ? nil : mode == .bullet ? .bullet : .numbered
+        tv.textStorage.beginEditing()
+        let selection = NoteTextList.set(style, in: tv.textStorage, selection: tv.selectedRange, typing: typing)
+        tv.textStorage.endEditing()
+        tv.selectedRange = selection
+        if selection.length == 0 { tv.typingAttributes = typing }
         notifyDidChange(tv)
         refresh()
     }
@@ -310,21 +279,6 @@ final class RichTextController: ObservableObject {
     /// changes never reach `attributedTextData` on persist.
     private func notifyDidChange(_ tv: UITextView) {
         tv.delegate?.textViewDidChange?(tv)
-    }
-
-    private static func stripListPrefix(_ line: String) -> String {
-        // Strip "• " or "N. " from the start.
-        if line.hasPrefix("• ") {
-            return String(line.dropFirst(2))
-        }
-        // Numbered "12. " — up to 3 digits.
-        let chars = Array(line)
-        var i = 0
-        while i < chars.count, chars[i].isNumber, i < 3 { i += 1 }
-        if i > 0, i + 1 < chars.count, chars[i] == ".", chars[i + 1] == " " {
-            return String(chars[(i + 2)...])
-        }
-        return line
     }
 
     // MARK: - Apply helpers

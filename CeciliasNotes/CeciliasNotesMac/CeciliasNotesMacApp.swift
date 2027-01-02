@@ -43,7 +43,8 @@ struct CeciliasNotesMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup(id: MacWindowFocus.librarySceneID) {
+        // One window only: every copy would show the same notebook.
+        Window("Cecilia's Notes", id: MacWindowFocus.librarySceneID) {
             macContent
                 .lowStorageBanner()
                 .background(MacWindowTag(identifier: "library-main"))

@@ -197,7 +197,7 @@ final class CeciliasNotesImporter {
                 }
             }
             if let tone = CeciliasNotesFile.coverTone(from: file.cover_tone) {
-                CoverToneStore.setTone(tone, for: notebook.id)
+                notebook.coverTone = tone
             }
 
             // Agent attribution — persist EVERY field verbatim so the

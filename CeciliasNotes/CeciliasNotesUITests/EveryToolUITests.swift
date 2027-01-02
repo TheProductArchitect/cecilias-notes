@@ -118,11 +118,13 @@ extension RoughUITests {
         let marks = bar.buttons.allElementsBoundByIndex.map(\.label)
         for name in ["Align Centre", "Align Right", "Align Left"] { XCTAssertTrue(textChanges { inBar(bar, name) }, "\(name) shows"); shot("text-\(name)") }
         for name in marks where name.lowercased().contains("list") || name.contains("number") {
-            XCTAssertTrue(textChanges { inBar(bar, name) }, "\(name) shows"); shot("text-\(name)"); inBar(bar, name)
+            let before = words(); XCTAssertTrue(textChanges { inBar(bar, name) }, "\(name) shows"); shot("text-\(name)")
+            inBar(bar, name); XCTAssertEqual(words(), before, "\(name) goes off again")
         }
         if let first = marks.firstIndex(of: "Default colour") {
-            XCTAssertEqual(marks.count - first, 9, "eight text colours and the default")
-            for name in marks[(first + 1)...].dropFirst() { XCTAssertTrue(textChanges { inBar(bar, name) }, "\(name) text shows") }
+            let colours = marks[first...].filter { !$0.isEmpty }
+            XCTAssertEqual(colours.count, 9, "eight text colours and the default")
+            for name in colours.dropFirst(2) { XCTAssertTrue(textChanges { inBar(bar, name) }, "\(name) text shows") }
             shot("text-coloured")
         } else { XCTFail("no colours") }
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.16)).tap(); sleep(1); shot("text-done")
@@ -245,7 +247,9 @@ extension RoughUITests {
     private func inBar(_ bar: XCUIElement, _ name: String) {
         let b = bar.buttons[name].firstMatch
         for _ in 0..<6 where b.exists && (b.frame.maxX > app.frame.maxX - 4 || b.frame.minX < 4) {
-            b.frame.minX < 4 ? bar.swipeRight(velocity: .slow) : bar.swipeLeft(velocity: .slow); usleep(400_000)
+            let most = 0.7 * app.frame.width, by = max(-most, min(most, app.frame.midX - b.frame.midX))
+            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX - by / 2, dy: bar.frame.midY))
+            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: by, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1); usleep(300_000)
         }
         XCTAssertTrue(b.exists, name); if b.exists { b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }; usleep(300_000)
     }
@@ -257,5 +261,6 @@ extension RoughUITests {
         app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'more'")).firstMatch.tap(); usleep(700_000)
         let item = app.buttons["Customise Notebook…"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 3), "the sheet opens again"); if item.exists { item.tap() }; sleep(1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the keyboard would cover the choices")
     }
 }

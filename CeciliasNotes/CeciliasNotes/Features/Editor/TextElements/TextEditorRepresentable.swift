@@ -121,6 +121,21 @@ struct TextEditorRepresentable: UIViewRepresentable {
             self.parent = parent
         }
 
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard text == "\n", range.length == 0 else { return true }
+            switch NoteTextList.returnPressed(in: textView.text as NSString, at: range.location) {
+            case .next(let marker):
+                textView.insertText("\n" + marker)
+                return false
+            case .end(let marker):
+                textView.selectedRange = marker
+                textView.deleteBackward()
+                return false
+            case nil:
+                return true
+            }
+        }
+
         func textViewDidChange(_ textView: UITextView) {
             // Push the latest attributed text out through the binding.
             // Copy is important — NSTextStorage hands back the live

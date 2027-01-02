@@ -990,7 +990,7 @@ extension StorageService {
             let pred = #Predicate<Subject> { $0.id == subjectId && $0.isDeleted == false && $0.deletedAt == nil }
             if let subject = (try? context.fetch(FetchDescriptor(predicate: pred)))?.first {
                 let assigned = CoverToneAssigner.tone(in: subject)
-                CoverToneStore.setTone(assigned, for: notebook.id)
+                notebook.coverTone = assigned
                 // Set BOTH sides of the relationship explicitly.
                 // `subject.notebooks.append(...)` would normally pick
                 // up the inverse via SwiftData, but writing
@@ -1128,6 +1128,17 @@ extension StorageService {
         scheduleWidgetSnapshot()
     }
 
+    /// Nothing drawn or placed on the page. An opened page has an ink row
+    /// whether or not it was drawn on, and an imported PDF is the paper.
+    func isUntouched(_ page: Page) -> Bool {
+        if let data = strokeData(for: page), (try? PKDrawing(data: data))?.strokes.isEmpty != true { return false }
+        let pid = page.id
+        let elements = (try? context.fetch(FetchDescriptor<PageElement>(
+            predicate: #Predicate { $0.pageId == pid && $0.deletedAt == nil }
+        ))) ?? []
+        return !elements.contains { $0.kind != .pdfPage && $0.kind != .stroke }
+    }
+
     /// Re-template every EMPTY page in a notebook (no ink, no
     /// non-background elements) to `template`. Called when the
     /// notebook's default template changes so a fresh notebook's
@@ -1145,20 +1156,7 @@ extension StorageService {
         guard let pages = try? context.fetch(pageDesc) else { return 0 }
         var changed = 0
         for page in pages where page.backgroundTemplate != template {
-            // Ink?
-            if let data = strokeData(for: page), !data.isEmpty { continue }
-            // Any non-background element? (a full-bleed `.pdfPage`
-            // element IS the page's background, so it doesn't block
-            // a template change; everything else is user content.)
-            let pid = page.id
-            let elemDesc = FetchDescriptor<PageElement>(
-                predicate: #Predicate<PageElement> {
-                    $0.pageId == pid && $0.deletedAt == nil
-                }
-            )
-            let elements = (try? context.fetch(elemDesc)) ?? []
-            let hasUserContent = elements.contains { $0.kind != .pdfPage }
-            if hasUserContent { continue }
+            guard isUntouched(page) else { continue }
             page.backgroundTemplate = template
             page.updatedAt = Date()
             changed += 1
@@ -1263,8 +1261,7 @@ extension StorageService {
         // root — from inside the folder it looked like nothing happened.
         copy.folderId = notebook.folderId
         copy.sortOrder = (fetchNotebooks(subjectId: notebook.subjectId).map(\.sortOrder).max() ?? -1) + 1
-        // Cover tone lives in UserDefaults, not on the row.
-        CoverToneStore.setTone(notebook.coverTone, for: copy.id)
+        copy.coverTone = notebook.coverTone
         NotebookOriginRecorder.stampCreation(on: copy)
         context.insert(copy)
 
@@ -2745,7 +2742,7 @@ extension StorageService {
             nb.totalPageCount = pageCount
 
             let tone = CoverToneAssigner.tone(in: subject)
-            CoverToneStore.setTone(tone, for: nb.id)
+            nb.coverTone = tone
 
             if i % batchSize == batchSize - 1 {
                 try context.save()

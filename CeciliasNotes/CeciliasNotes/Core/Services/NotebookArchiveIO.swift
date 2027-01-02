@@ -88,7 +88,7 @@ enum NotebookArchiveIO {
             notebook: .init(
                 title: notebook.title,
                 subjectName: subjectName,
-                coverColorHex: notebook.coverColorHex,
+                coverColorHex: notebook.coverTone.hex,
                 coverTexture: notebook.coverTexture.rawValue,
                 pageSize: notebook.pageSize.rawValue,
                 defaultTemplate: notebook.defaultTemplate.jsonString
@@ -296,6 +296,7 @@ enum NotebookArchiveIO {
             pageSize: PageSize(rawValue: archive.notebook.pageSize) ?? .a4,
             template: PageTemplate.from(jsonString: archive.notebook.defaultTemplate)
         ) else { return nil }
+        if let tone = NotebookCoverTone(hex: archive.notebook.coverColorHex) { notebook.coverTone = tone }
 
         // Surface the import at the TOP of its subject. `createNotebook`
         // assigns the highest `sortOrder` (append-to-end), and the

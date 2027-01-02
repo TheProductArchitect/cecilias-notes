@@ -187,7 +187,7 @@ enum MacNotebookCustomization {
             pageSize: size
         )
         if let first = storage.fetchPages(in: notebook).first(where: { $0.pageNumber == 1 }),
-           storage.strokeData(for: first)?.isEmpty ?? true {
+           storage.isUntouched(first) {
             first.pageSize = size
             first.updatedAt = Date()
             try? storage.context.save()
@@ -204,6 +204,7 @@ enum MacNotebookCustomization {
             tags: nil,
             defaultTemplate: template
         )
+        if storage.retemplateEmptyPages(in: notebook, to: template) > 0 { try? storage.context.save() }
     }
 }
 

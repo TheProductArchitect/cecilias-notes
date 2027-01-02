@@ -54,7 +54,7 @@ struct MacNotebookCoverSheet: View {
             notebook.title = trimmed
             notebook.markModified()
         }
-        CoverToneStore.setTone(selectedTone, for: notebook.id)
+        notebook.coverTone = selectedTone
         try? StorageService.shared.context.save()
         libraryVM.refresh()
         dismiss()

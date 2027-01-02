@@ -63,4 +63,26 @@ final class NoteTextMacTests: XCTestCase {
         fresh(); controller.setForeground(.systemRed); controller.refresh(); XCTAssertNotNil(reopened().foreground); controller.setForeground(nil); XCTAssertNil(reopened().foreground)
         fresh(); controller.setHighlight(.systemYellow); controller.refresh(); XCTAssertNotNil(reopened().highlight); controller.setHighlight(nil); XCTAssertNil(reopened().highlight)
     }
+
+    func test_lists_keepEveryLinesStyle() {
+        let text = NSMutableAttributedString(string: "one\n\ntwo\nthree")
+        text.addAttribute(.foregroundColor, value: NSColor.systemRed, range: NSRange(location: 5, length: 3))
+        let all = NoteTextList.set(.numbered, in: text, selection: NSRange(location: 0, length: text.length), typing: [:])
+        XCTAssertEqual(text.string, "1. one\n\n2. two\n3. three"); XCTAssertEqual(all, NSRange(location: 0, length: text.length))
+        XCTAssertEqual(text.attribute(.foregroundColor, at: 11, effectiveRange: nil) as? NSColor, .systemRed)
+        XCTAssertNil(text.attribute(.foregroundColor, at: 0, effectiveRange: nil)); XCTAssertNil(text.attribute(.foregroundColor, at: 18, effectiveRange: nil))
+        _ = NoteTextList.set(.bullet, in: text, selection: NSRange(location: 1, length: 3), typing: [:])
+        XCTAssertEqual(text.string, "• one\n\n2. two\n3. three")
+        _ = NoteTextList.set(nil, in: text, selection: NSRange(location: 0, length: text.length), typing: [:])
+        XCTAssertEqual(text.string, "one\n\ntwo\nthree")
+        let empty = NSMutableAttributedString(string: "")
+        XCTAssertEqual(NoteTextList.set(.bullet, in: empty, selection: NSRange(location: 0, length: 0), typing: [:]).location, 2); XCTAssertEqual(empty.string, "• ")
+    }
+
+    func test_lists_returnKey() {
+        XCTAssertEqual(NoteTextList.returnPressed(in: "• one", at: 5), .next("• "))
+        XCTAssertEqual(NoteTextList.returnPressed(in: "a\n9. nine", at: 9), .next("10. "))
+        XCTAssertEqual(NoteTextList.returnPressed(in: "• one\n• ", at: 8), .end(NSRange(location: 6, length: 2)))
+        XCTAssertNil(NoteTextList.returnPressed(in: "plain 1. x", at: 5))
+    }
 }

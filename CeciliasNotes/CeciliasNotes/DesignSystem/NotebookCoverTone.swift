@@ -26,17 +26,26 @@ enum NotebookCoverTone: String, Codable, CaseIterable {
     case inkBlack
 
     /// Cover background. Fixed across themes.
-    var background: Color {
+    var background: Color { Color(hex: hex) }
+
+    /// Also how the choice is saved and synced (`Notebook.coverColorHex`).
+    nonisolated var hex: String {
         switch self {
-        case .parchment:    return Color(hex: "#f5f0e8")
-        case .studioWhite:  return Color(hex: "#ffffff")
-        case .ash:          return Color(hex: "#e8e8e4")
-        case .coal:         return Color(hex: "#2e2e2e")
-        case .midnight:     return Color(hex: "#1a1a2e")
-        case .moss:         return Color(hex: "#2a2e28")
-        case .dusk:         return Color(hex: "#2e2228")
-        case .inkBlack:     return Color(hex: "#0a0a0a")
+        case .parchment:    return "#f5f0e8"
+        case .studioWhite:  return "#ffffff"
+        case .ash:          return "#e8e8e4"
+        case .coal:         return "#2e2e2e"
+        case .midnight:     return "#1a1a2e"
+        case .moss:         return "#2a2e28"
+        case .dusk:         return "#2e2228"
+        case .inkBlack:     return "#0a0a0a"
         }
+    }
+
+    nonisolated init?(hex: String) {
+        let all: [Self] = [.parchment, .studioWhite, .ash, .coal, .midnight, .moss, .dusk, .inkBlack]
+        guard let tone = all.first(where: { $0.hex == hex }) else { return nil }
+        self = tone
     }
 
     /// Foreground text colour paired with the background. Also fixed

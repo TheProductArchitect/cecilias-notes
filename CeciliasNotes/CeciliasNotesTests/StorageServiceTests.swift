@@ -1,3 +1,4 @@
+import PencilKit
 import XCTest
 import SwiftData
 @testable import CeciliasNotes
@@ -32,6 +33,21 @@ final class StorageServiceTests: XCTestCase {
         return (try? container.mainContext.fetch(descriptor)) ?? []
     }
 
+    /// Paper chosen for a new notebook shows on its first page, which has
+    /// an empty ink row from the moment it is opened.
+    func test_untouchedPage_takesTheChosenPaper() throws {
+        let nb = try storage.createNotebook(title: "Paper", subjectId: nil, coverColorHex: "", coverTexture: .none, pageSize: .a4, template: .blank)
+        let page = try XCTUnwrap(storage.fetchPages(in: nb).first), context = container.mainContext
+        let ink = try XCTUnwrap(StrokeCommit.ensureStrokeElement(forPageId: page.id, notebookId: nb.id, context: context))
+        XCTAssertEqual(storage.retemplateEmptyPages(in: nb, to: .music), 1)
+        ink.content.strokeData = PKDrawing().dataRepresentation()
+        XCTAssertEqual(storage.retemplateEmptyPages(in: nb, to: .cornell), 1, "drawn on, then undone")
+        let line = PKStrokePath(controlPoints: [0, 50].map { PKStrokePoint(location: CGPoint(x: $0, y: 10), timeOffset: 0, size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 0) }, creationDate: Date())
+        ink.content.strokeData = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen), path: line)]).dataRepresentation()
+        XCTAssertEqual(storage.retemplateEmptyPages(in: nb, to: .blank), 0, "a page with notes keeps its paper")
+        XCTAssertEqual(page.backgroundTemplate, .cornell)
+    }
+
     // MARK: Notebook CRUD
 
     func test_createNotebook_thenFetchById_matches() throws {
@@ -46,7 +62,7 @@ final class StorageServiceTests: XCTestCase {
         let fetched = storage.fetchAllNotebooks().first { $0.id == nb.id }
         XCTAssertNotNil(fetched)
         XCTAssertEqual(fetched?.title, "Test")
-        XCTAssertEqual(fetched?.coverColorHex, "#007AFF")
+        XCTAssertEqual(fetched?.coverColorHex, nb.coverTone.hex, "the cover that shows is the one that syncs")
         // First page is auto-created on notebook creation.
         XCTAssertEqual(fetched?.totalPageCount, 1)
     }

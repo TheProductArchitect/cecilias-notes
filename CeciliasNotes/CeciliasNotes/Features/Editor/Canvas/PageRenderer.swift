@@ -99,7 +99,7 @@ final class PageRenderer: UIView {
 
 }
 
-private struct CGContextPen: TemplatePen {
+struct CGContextPen: TemplatePen {
     let context: CGContext
 
     func stroke(_ path: Path, color: Color, lineWidth: CGFloat) {

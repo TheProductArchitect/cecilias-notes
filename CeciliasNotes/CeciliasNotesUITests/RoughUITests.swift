@@ -242,8 +242,9 @@ final class RoughUITests: XCTestCase {
         try? fm.removeItem(atPath: setup.inbox)
         try fm.createDirectory(atPath: setup.inbox, withIntermediateDirectories: true)
         try fm.copyItem(atPath: "/tmp/cn-chaos/things.ceciliabook", toPath: "\(setup.inbox)/things.ceciliabook")
-        launch(try freshRoot("things"), ["-CNKeepShareInbox"]); sleep(4)
-        if !clip.exists {
+        launch(try freshRoot("things"), ["-CNKeepShareInbox"])
+        // It opens by itself; a tap while it does would land on the page.
+        if !clip.waitForExistence(timeout: 10) {
             let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'last modified'")).firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 10)); card.tap()
         }

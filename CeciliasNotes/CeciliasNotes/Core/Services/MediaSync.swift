@@ -30,7 +30,18 @@ enum MediaSync {
         observer = NotificationCenter.default.addObserver(
             forName: .NSPersistentStoreRemoteChange, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { schedule() } }
+        shareCovers(in: StorageService.shared.context)
         schedule()
+    }
+
+    /// Covers chosen before they were synced.
+    static func shareCovers(in context: ModelContext) {
+        let chosen = CoverToneStore.allTones()
+        guard !chosen.isEmpty, let notebooks = try? context.fetch(FetchDescriptor<Notebook>()) else { return }
+        for notebook in notebooks where NotebookCoverTone(hex: notebook.coverColorHex) == nil {
+            if let tone = chosen[notebook.id] { notebook.coverColorHex = tone.hex }
+        }
+        if context.hasChanges { try? context.save() }
     }
 
     private static func schedule() {

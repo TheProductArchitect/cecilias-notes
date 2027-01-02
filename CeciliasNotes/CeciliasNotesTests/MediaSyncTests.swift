@@ -85,4 +85,23 @@ final class MediaSyncTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), bytes)
         XCTAssertEqual(try context.fetch(FetchDescriptor<ImageContent>()).filter { $0.id == id }.count, 1, "one copy per document")
     }
+
+    /// A cover chosen on one device is in the synced row, old choices too.
+    func test_covers_reachOtherDevices() throws {
+        let container = try ModelContainer.ceciliasNotesTestContainer(), context = container.mainContext
+        func notebook() -> Notebook {
+            let made = Notebook(title: "a", subjectId: nil, coverColorHex: "#FAFAF8")
+            context.insert(made); return made
+        }
+        let chosen = notebook(), old = notebook(), untouched = notebook()
+        defer { CoverToneStore.forget(chosen.id); CoverToneStore.forget(old.id) }
+        chosen.coverTone = .moss
+        CoverToneStore.setTone(.dusk, for: old.id)
+        MediaSync.shareCovers(in: context)
+        // Another device has only the rows.
+        CoverToneStore.forget(chosen.id); CoverToneStore.forget(old.id)
+        XCTAssertEqual(chosen.coverTone, .moss); XCTAssertEqual(old.coverTone, .dusk)
+        XCTAssertEqual(untouched.coverColorHex, "#FAFAF8")
+        withExtendedLifetime(container) {}
+    }
 }

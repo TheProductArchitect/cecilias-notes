@@ -8,9 +8,11 @@ import UIKit
 enum CopyPageService {
     static func copyPage(_ page: Page) {
 #if canImport(UIKit)
-        guard let image = ExportService.shared.rasterisePageForFallback(page) else { return }
-        PlatformClipboard.copyImage(image)
-        HapticManager.shared.toolSwitched()
+        Task {
+            guard let image = await ExportService.shared.picture(of: page) else { return }
+            PlatformClipboard.copyImage(image)
+            HapticManager.shared.toolSwitched()
+        }
 #endif
     }
 }

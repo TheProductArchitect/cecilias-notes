@@ -503,6 +503,16 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
             textView.scrollRangeToVisible(NSRange(location: clamped, length: 0))
         }
 
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)), textView.selectedRange().length == 0 else { return false }
+            switch NoteTextList.returnPressed(in: textView.string as NSString, at: textView.selectedRange().location) {
+            case .next(let marker): textView.insertText("\n" + marker, replacementRange: textView.selectedRange())
+            case .end(let marker): textView.insertText("", replacementRange: marker)
+            case nil: return false
+            }
+            return true
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView, tv === textView else { return }
             edited = true

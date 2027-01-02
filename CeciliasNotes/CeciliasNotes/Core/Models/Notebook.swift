@@ -54,8 +54,12 @@ final class Notebook {
     /// resolve to `.parchment` for notebooks that have never had a
     /// tone explicitly set, so existing libraries need no migration.
     var coverTone: NotebookCoverTone {
-        get { CoverToneStore.tone(for: id) }
-        set { CoverToneStore.setTone(newValue, for: id) }
+        // Up to 3.1 (8) the choice stayed on the device that made it.
+        get { NotebookCoverTone(hex: coverColorHex) ?? CoverToneStore.tone(for: id) }
+        set {
+            CoverToneStore.setTone(newValue, for: id)
+            if coverColorHex != newValue.hex { coverColorHex = newValue.hex }
+        }
     }
 
     /// When `true`, scrolling near the bottom of the last page appends

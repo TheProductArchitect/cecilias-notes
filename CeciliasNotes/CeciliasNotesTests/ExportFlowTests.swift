@@ -141,4 +141,83 @@ final class ExportFlowTests: XCTestCase {
         let picture = try XCTUnwrap(PDFDocument(url: result.fileURL)?.page(at: 0)).thumbnail(of: CGSize(width: 595, height: 842), for: .mediaBox)
         try picture.pngData()?.write(to: URL(fileURLWithPath: "/tmp/cn-chaos/export.png"))
     }
+
+    /// A page with one of everything, on ruled paper and over an imported
+    /// PDF of another shape: nothing missing, nothing out of place.
+    func test_everythingOnAPage_isExported() async throws {
+        let context = StorageService.shared.context
+        let letter = CGRect(x: 0, y: 0, width: 612, height: 792), document = UUID()
+        let source = UIGraphicsPDFRenderer(bounds: letter).pdfData { made in
+            made.beginPage()
+            UIColor.cyan.setFill(); made.fill(CGRect(x: 0, y: 0, width: 612, height: 60))
+            ("selectable words" as NSString).draw(at: CGPoint(x: 60, y: 600), withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+        }
+        MediaStorage.ensureDirectoriesExist()
+        let file = MediaStorage.url(forPDF: document)
+        try source.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        // Red on its left half, blue on its right.
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 100)).pngData { made in
+            UIColor.red.setFill(); made.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+            UIColor.blue.setFill(); made.fill(CGRect(x: 100, y: 0, width: 100, height: 100))
+        }
+
+        for overPDF in [false, true] {
+            let (nb, pages) = try makeNotebook(pages: 1)
+            let page = try XCTUnwrap(pages.first)
+            page.backgroundTemplate = .collegeRuled
+            nb.coverTone = .parchment
+            nb.title = "A rather long title that has to wrap on the cover of the exported file"
+            var made: [PageElement] = []
+            func put(_ kind: ElementKind, _ x: Double, _ y: Double, _ w: Double, _ h: Double, z: Int = 1, turned: Double = 0, _ fill: (PageElement) -> Void) {
+                let element = PageElement(pageId: page.id, notebookId: nb.id, kind: kind, normalizedX: x, normalizedY: y, normalizedWidth: w, normalizedHeight: h, zIndex: z)
+                element.rotation = turned
+                fill(element); context.insert(element); made.append(element)
+            }
+            defer { made.forEach(context.delete); try? context.save(); CoverToneStore.forget(nb.id) }
+            let pdf = PDFPageContent(id: UUID(), pdfDocumentId: document, pageIndex: 0, originalPageWidth: 612, originalPageHeight: 792, previewImageFilename: nil, extractedText: nil)
+            if overPDF { put(.pdfPage, 0, 0, 1, 1, z: 0) { $0.pdfPageContent = pdf } }
+            else { put(.pdfPage, 0.1, 0.6, 0.4, 0.37) { $0.pdfPageContent = pdf } }
+            put(.highlight, 0, 0, 1, 1) { $0.highlightContent = HighlightContent(pdfPageContentId: pdf.id, rectOriginX: 0.1, rectOriginY: 0.75, rectWidth: 0.4, rectHeight: 0.04) }
+            // A quarter turn clockwise puts the red half on top.
+            put(.image, 0.1, 0.15, 0.3, 0.106, turned: .pi / 2) { $0.imageContent = ImageContent(fileFormat: "png", originalPixelWidth: 200, originalPixelHeight: 100, imageData: photo) }
+            put(.shape, 0.55, 0.1, 0.2, 0.12) { $0.shapeContent = ShapeContent(shapeKind: .star) }
+            put(.shape, 0.55, 0.25, 0.3, 0.05, turned: .pi / 6) { $0.shapeContent = ShapeContent(shapeKind: .arrow) }
+            put(.stickyNote, 0.55, 0.4, 0.25, 0.14) { $0.stickyNoteContent = StickyNoteContent(text: "sticky", colorVariant: "pink") }
+            put(.text, 0.1, 0.4, 0.4, 0.1) { $0.textContent = TextContent(text: "typed words", source: .typed, size: .body) }
+            // In the margin that a letter page leaves on A4 paper.
+            put(.stickyNote, 0.3, 0.005, 0.2, 0.03) { $0.stickyNoteContent = StickyNoteContent(text: "", colorVariant: "green") }
+            try context.save()
+
+            let result = try await ExportService.shared.exportNotebook(nb, pages: pages, options: ExportOptions(), progress: { _ in })
+            outputs.append(result.fileURL)
+            let doc = try XCTUnwrap(PDFDocument(url: result.fileURL))
+            XCTAssertEqual(doc.pageCount, 2, "a cover and a page")
+            XCTAssertEqual(result.pageCount, 1)
+            let output = try XCTUnwrap(doc.page(at: 1))
+            for words in ["selectable words"] + (overPDF ? [] : ["typed words", "1 / 1"]) { XCTAssertTrue(output.string?.contains(words) ?? false, words) }
+            let size = CGSize(width: 794, height: 1123)
+            for (index, name) in ["cover", "page"].enumerated() {
+                let picture = try XCTUnwrap(doc.page(at: index)).thumbnail(of: size, for: .mediaBox)
+                try picture.pngData()?.write(to: URL(fileURLWithPath: "/tmp/cn-chaos/export-\(overPDF ? "pdf" : "paper")-\(name).png"))
+                guard name == "page" else { continue }
+                func colour(_ x: Double, _ y: Double) -> [Int] {
+                    var pixel = [UInt8](repeating: 0, count: 4)
+                    let one = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                    let image = picture.cgImage!, w = Double(image.width), h = Double(image.height)
+                    one.draw(image, in: CGRect(x: -x * w, y: -(1 - y) * h, width: w, height: h))
+                    return pixel.prefix(3).map(Int.init)
+                }
+                let above = colour(0.25, 0.15), below = colour(0.25, 0.25)
+                XCTAssertTrue(above[0] > 200 && above[2] < 80, "photo turned the way it was: \(above)")
+                XCTAssertTrue(below[2] > 200 && below[0] < 80, "photo turned the way it was: \(below)")
+                let margin = colour(0.4, 0.02)
+                XCTAssertTrue(margin[1] > margin[2] + 20, "note beside the PDF is kept: \(margin)")
+                let number = stride(from: 0.48, to: 0.52, by: 0.001).contains { x in stride(from: 0.965, to: 0.99, by: 0.002).contains { y in colour(x, y)[0] < 190 } }
+                XCTAssertTrue(number, "the page number is there")
+                let mark = overPDF ? colour(0.3, 0.785) : colour(0.28, 0.888)
+                XCTAssertTrue(mark[0] > 200 && mark[2] < 225, "highlight is on its PDF: \(mark)")
+            }
+        }
+    }
 }

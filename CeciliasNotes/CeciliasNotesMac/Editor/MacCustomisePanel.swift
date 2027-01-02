@@ -139,7 +139,7 @@ struct MacCustomisePanel: View {
                     }
                 }
             }
-            Text("applies to pages added after this")
+            Text("pages with notes keep their paper")
                 .font(.system(size: 9).italic())
                 .foregroundStyle(theme.recessiveQuaternary)
         }
@@ -201,7 +201,14 @@ struct MacCustomisePanel: View {
             sectionLabel("tags")
             FlowLayout(spacing: 6) {
                 ForEach(notebook.tags, id: \.self) { tag in
-                    Text(tag)
+                    HStack(spacing: 4) {
+                        Text(tag)
+                        Button { setTags(notebook.tags.filter { $0 != tag }) } label: {
+                            Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove tag \(tag)")
+                    }
                         .font(.system(size: 11))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -270,11 +277,13 @@ struct MacCustomisePanel: View {
             isAddingTag = false
             return
         }
-        var tags = notebook.tags
-        tags.append(trimmed)
-        try? storage.updateNotebook(notebook, title: nil, coverColorHex: nil, isPinned: nil, tags: tags)
+        setTags(notebook.tags + [trimmed])
         tagBuffer = ""
         isAddingTag = false
+    }
+
+    private func setTags(_ tags: [String]) {
+        try? storage.updateNotebook(notebook, title: nil, coverColorHex: nil, isPinned: nil, tags: tags)
         libraryVM.refresh()
     }
 }

@@ -180,7 +180,6 @@ final class MacRichTextController: ObservableObject {
 
     static let headingKey = NSAttributedString.Key("ceciliasnotes.heading")
     static let sizeKey = NSAttributedString.Key("ceciliasnotes.size")
-    static let listKey = NSAttributedString.Key("ceciliasnotes.list")
 
     func attach(_ textView: NSTextView, defaultInk: NSColor = .labelColor) {
         self.textView = textView
@@ -351,7 +350,6 @@ final class MacRichTextController: ObservableObject {
             var attrs = MacRichTextCodec.defaultTypingAttributes()
             attrs[Self.headingKey] = MacRichTextHeading.body.rawValue
             attrs[Self.sizeKey] = MacRichTextSize.regular.rawValue
-            attrs[Self.listKey] = MacRichTextListMode.none.rawValue
             attrs[.font] = Self.buildFont(
                 heading: .body,
                 size: .regular,
@@ -406,35 +404,13 @@ final class MacRichTextController: ObservableObject {
 
     private func setListMode(_ mode: MacRichTextListMode) {
         guard let tv = textView, let storage = tv.textStorage else { return }
-        let selection = tv.selectedRange()
-        let nsText = storage.string as NSString
-        let lineRange = nsText.lineRange(for: selection)
-        let plain = storage.attributedSubstring(from: lineRange).string
-        let lines = plain.components(separatedBy: "\n")
-        var rebuilt: [String] = []
-        var counter = 1
-        for line in lines {
-            let stripped = Self.stripListPrefix(line)
-            switch mode {
-            case .none: rebuilt.append(stripped)
-            case .bullet: rebuilt.append(stripped.isEmpty ? "" : "• \(stripped)")
-            case .numbered:
-                rebuilt.append(stripped.isEmpty ? "" : "\(counter). \(stripped)")
-                if !stripped.isEmpty { counter += 1 }
-            }
-        }
-        let newText = rebuilt.joined(separator: "\n")
-        var seedAttrs: [NSAttributedString.Key: Any] = [:]
-        if storage.length > 0, lineRange.location < storage.length {
-            seedAttrs = storage.attributes(at: lineRange.location, effectiveRange: nil)
-        } else if !tv.typingAttributes.isEmpty {
-            seedAttrs = tv.typingAttributes
-        }
-        seedAttrs[Self.listKey] = mode.rawValue
-        storage.replaceCharacters(
-            in: lineRange,
-            with: NSAttributedString(string: newText, attributes: seedAttrs)
-        )
+        let typing = tv.typingAttributes
+        let style: NoteTextList.Style? = mode == .none ? nil : mode == .bullet ? .bullet : .numbered
+        storage.beginEditing()
+        let selection = NoteTextList.set(style, in: storage, selection: tv.selectedRange(), typing: typing)
+        storage.endEditing()
+        tv.setSelectedRange(selection)
+        if selection.length == 0 { tv.typingAttributes = typing }
         notifyDidChange()
         refreshDeferred()
     }
@@ -541,8 +517,10 @@ final class MacRichTextController: ObservableObject {
         if let para = attrs[.paragraphStyle] as? NSParagraphStyle {
             snap.alignment = MacRichTextAlignment.from(para.alignment)
         }
-        if let list = attrs[Self.listKey] as? String, let mode = MacRichTextListMode(rawValue: list) {
-            snap.listMode = mode
+        switch NoteTextList.style(in: tv.string as NSString, at: range.location) {
+        case .bullet: snap.listMode = .bullet
+        case .numbered: snap.listMode = .numbered
+        case nil: snap.listMode = .none
         }
         if let fg = attrs[.foregroundColor] as? NSColor {
             snap.foreground = colorsMatch(fg, defaultInkColor) ? nil : fg
@@ -584,18 +562,6 @@ final class MacRichTextController: ObservableObject {
 
     static func defaultFont(heading: MacRichTextHeading, size: MacRichTextSize, family: MacRichTextFontFamily) -> NSFont {
         buildFont(heading: heading, size: size, family: family, bold: false, italic: false)
-    }
-
-    static func stripListPrefix(_ line: String) -> String {
-        var s = line
-        if s.hasPrefix("• ") { s = String(s.dropFirst(2)) }
-        if let dot = s.firstIndex(of: "."), dot > s.startIndex {
-            let prefix = s[..<dot]
-            if Int(prefix) != nil, s.index(after: dot) < s.endIndex, s[s.index(after: dot)] == " " {
-                s = String(s[s.index(dot, offsetBy: 2)...])
-            }
-        }
-        return s
     }
 }
 

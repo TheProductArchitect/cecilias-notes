@@ -298,7 +298,7 @@ final class CeciliasNotesExporter {
               )
             : nil
 
-        let tone = CoverToneStore.tone(for: notebook.id)
+        let tone = notebook.coverTone
         let origin = originBlock(for: notebook)
 
         return CeciliasNotesFile(

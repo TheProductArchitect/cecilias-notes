@@ -2403,7 +2403,7 @@ final class EditorViewModel: ObservableObject {
             // Step 8: "empty" now means no V6 stroke singleton or an
             // empty one.
             if let first = (notebook.pages ?? []).first(where: { $0.pageNumber == 1 && $0.deletedAt == nil }),
-               (storage.strokeData(for: first)?.isEmpty ?? true) {
+               storage.isUntouched(first) {
                 first.pageSize  = size
                 first.updatedAt = Date()
             }

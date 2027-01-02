@@ -91,7 +91,7 @@ final class NotebookArchiveIOTests: XCTestCase {
 
         // Fresh identity + preserved notebook metadata.
         XCTAssertNotEqual(imported.id, nb.id, "imported notebook must get a fresh id")
-        XCTAssertEqual(imported.coverColorHex, "#123456")
+        XCTAssertEqual(imported.coverTone, nb.coverTone)
         XCTAssertEqual(imported.pageSize, .a4)
 
         let importedPages = storage.fetchPages(in: imported)
