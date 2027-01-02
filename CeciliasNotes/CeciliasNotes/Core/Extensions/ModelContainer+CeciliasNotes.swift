@@ -47,12 +47,21 @@ enum CloudKitContainerState {
               SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-services" as CFString, nil) != nil else { return false }
         #endif
         #endif
-        let answer = OSAllocatedUnfairLock(initialState: false), done = DispatchSemaphore(value: 0)
+        // No answer in time is not a no: go by the last one.
+        let key = "ceciliasnotes.icloud.signedIn", defaults = UserDefaults.standard
+        let answer = OSAllocatedUnfairLock<Bool?>(initialState: nil), done = DispatchSemaphore(value: 0)
         CKContainer(identifier: "iCloud.app.ceciliasnotes").accountStatus { status, _ in
-            answer.withLock { $0 = status == .available || status == .temporarilyUnavailable }
+            let signedIn: Bool? = switch status {
+            case .available, .temporarilyUnavailable: true
+            case .noAccount, .restricted: false
+            default: nil
+            }
+            if let signedIn { UserDefaults.standard.set(signedIn, forKey: key) }
+            answer.withLock { $0 = signedIn }
             done.signal()
         }
-        return done.wait(timeout: .now() + 1) == .success && answer.withLock { $0 }
+        _ = done.wait(timeout: .now() + 1)
+        return answer.withLock { $0 } ?? defaults.object(forKey: key) as? Bool ?? true
     }
 }
 
@@ -212,7 +221,7 @@ extension ModelContainer {
         // with anything it had not uploaded yet.
         let signedOut = !isUITesting && !disabledByUser && !CloudKitContainerState.isSignedIn()
         if !isUITesting, !signedOut {
-            StoreRecovery.keepCopyIfAccountChanged(storeURL, account: FileManager.default.ubiquityIdentityToken ?? "no iCloud Drive" as NSString)
+            StoreRecovery.keepCopyIfAccountChanged(storeURL)
         }
 
         if isUITesting || disabledByUser || autoFallback || signedOut {

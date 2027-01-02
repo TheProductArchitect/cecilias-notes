@@ -65,51 +65,53 @@ enum MacTextElementSplitter {
         let contentBottom = MacPageElementReflow.contentBottomPoints(pageId: element.pageId)
         let availableHeight = max(40, contentBottom - originY - bottomPadding)
 
-        // Never lay out a whole book to see where its first page ends.
-        let start = attributed.attributedSubstring(from: NSRange(location: 0, length: min(attributed.length, mostOnAPage)))
-        let measured = ceil(start.boundingRect(
-            with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        ).height)
-
-        guard attributed.length > mostOnAPage || measured > availableHeight else { return nil }
-
-        let splitIndex = findSplitIndex(
-            attributed: attributed,
-            width: contentWidth,
-            available: availableHeight
-        )
-        guard splitIndex > 0, splitIndex < attributed.length else { return nil }
-
-        let snapped = snapToBoundary(attributed.string, near: splitIndex)
-        guard snapped > 0, snapped < attributed.length else { return nil }
-
-        let fit = attributed.attributedSubstring(from: NSRange(location: 0, length: snapped))
-        var overflowStart = snapped
-        let nsText = attributed.string as NSString
-        while overflowStart < nsText.length {
-            let ch = nsText.character(at: overflowStart)
-            guard ch == 0x0A || ch == 0x20 else { break }
-            overflowStart += 1
-        }
-        guard overflowStart < attributed.length else { return nil }
+        guard let cut = cut(attributed, width: contentWidth, available: availableHeight) else { return nil }
+        let fit = attributed.attributedSubstring(from: NSRange(location: 0, length: cut.end))
         let overflow = attributed.attributedSubstring(
-            from: NSRange(location: overflowStart, length: attributed.length - overflowStart)
+            from: NSRange(location: cut.next, length: attributed.length - cut.next)
         )
 
-        commit(attributed: fit, into: content)
-        Page.clearInkbookStash(forPageId: element.pageId, context: StorageService.shared.context)
-        guard let continuationId = placeOverflow(
+        // The rest goes onto the next page first: were there no room for it,
+        // the text must stay whole.
+        guard let last = placeOverflow(
             overflow: overflow,
             afterPageId: element.pageId,
             notebookId: element.notebookId,
-            source: content.source
+            source: content.source,
+            thenKeep: { commit(attributed: fit, into: content) }
         ) else { return nil }
+        Page.clearInkbookStash(forPageId: element.pageId, context: StorageService.shared.context)
         return SplitResult(
-            continuationElementId: continuationId,
-            overflowStartUTF16: overflowStart
+            continuationElementId: last.id,
+            overflowStartUTF16: cut.next + last.offset
         )
+    }
+
+    static func mayOverflow(_ text: NSAttributedString, element: PageElement, page: Page) -> Bool {
+        let size = page.pageSize.pointSize
+        let available = size.height * (1 - element.normalizedY) - MacDocPageLayout.topMargin - bottomPadding
+        return cut(text, width: max(40, size.width - 2 * MacDocPageLayout.horizontalMargin), available: max(40, available)) != nil
+    }
+
+    private static func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
+        ceil(text.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        ).height)
+    }
+
+    /// Where the page ends and the next one starts; nil when all of it fits.
+    private static func cut(_ text: NSAttributedString, width: CGFloat, available: CGFloat) -> (end: Int, next: Int)? {
+        // Never lay out a whole book to see where its first page ends.
+        let start = text.attributedSubstring(from: NSRange(location: 0, length: min(text.length, mostOnAPage)))
+        guard text.length > mostOnAPage || height(of: start, width: width) > available else { return nil }
+        let end = snapToBoundary(text.string, near: findSplitIndex(attributed: text, width: width, available: available))
+        guard end > 0, end < text.length else { return nil }
+        let characters = text.string as NSString
+        var next = end
+        while next < characters.length, [0x0A, 0x20].contains(characters.character(at: next)) { next += 1 }
+        return next < text.length ? (end, next) : nil
     }
 
     private static func current(_ content: TextContent) -> NSAttributedString {
@@ -125,92 +127,103 @@ enum MacTextElementSplitter {
         content.updatedAt = Date()
     }
 
+    /// Free space on the page after this one, or on a new page put in
+    /// between when that one is full or there is none.
+    static func spot(after pageId: UUID, notebookId: UUID) -> (page: Page, y: Double, others: [PageElement])? {
+        let storage = StorageService.shared
+        guard let notebook = try? storage.context.fetch(FetchDescriptor<Notebook>(predicate: #Predicate { $0.id == notebookId })).first,
+              let here = storage.fetchPage(id: pageId) else { return nil }
+        if let next = storage.fetchPages(in: notebook).first(where: { $0.pageNumber == here.pageNumber + 1 }) {
+            let id = next.id
+            // Handwriting is stored as covering the whole page.
+            let others = ((try? storage.context.fetch(FetchDescriptor<PageElement>(
+                predicate: #Predicate { $0.pageId == id && $0.deletedAt == nil }
+            ))) ?? []).filter { $0.kind != .stroke }
+            let top = MacDocPageLayout.normalizedTopMargin(pageHeight: next.pageSize.pointSize.height)
+            let y = max(top, (others.map { $0.normalizedY + $0.normalizedHeight }.max() ?? 0) + 0.01)
+            let waiting = others.contains { $0.textContent?.text.isEmpty == true }
+            if y <= 0.85 || waiting { return (next, others.isEmpty ? top : y, others) }
+        }
+        guard let made = try? storage.createPage(
+            in: notebook, after: here.pageNumber, pageSize: notebook.pageSize, backgroundTemplate: notebook.defaultTemplate
+        ) else { return nil }
+        return (made, MacDocPageLayout.normalizedTopMargin(pageHeight: made.pageSize.pointSize.height), [])
+    }
+
+    /// Over as many pages as it takes. Returns the last block, and where in
+    /// the overflow it starts.
     private static func placeOverflow(
         overflow: NSAttributedString,
         afterPageId: UUID,
         notebookId: UUID,
-        source: TextSource
-    ) -> UUID? {
+        source: TextSource,
+        thenKeep: () -> Void
+    ) -> (id: UUID, offset: Int)? {
         let storage = StorageService.shared
         let context = storage.context
+        guard let first = spot(after: afterPageId, notebookId: notebookId), let notebook = first.page.notebook else { return nil }
+        // An empty block already waiting there takes the text.
+        let waiting = first.others.first { $0.textContent?.text.isEmpty == true }
+        let topOnNew = MacDocPageLayout.normalizedTopMargin(pageHeight: notebook.pageSize.pointSize.height)
 
-        let notebookDescriptor = FetchDescriptor<Notebook>(
-            predicate: #Predicate { $0.id == notebookId }
-        )
-        guard let notebook = try? context.fetch(notebookDescriptor).first,
-              let parentPage = storage.fetchPage(id: afterPageId) else {
-            return nil
+        func room(_ size: CGSize, from y: Double) -> (width: CGFloat, height: CGFloat) {
+            (max(40, size.width - 2 * MacDocPageLayout.horizontalMargin),
+             max(40, size.height * (1 - y) - MacDocPageLayout.topMargin - bottomPadding))
+        }
+        var chunks: [(text: NSAttributedString, offset: Int)] = [], offset = 0
+        while offset < overflow.length {
+            let left = overflow.attributedSubstring(from: NSRange(location: offset, length: overflow.length - offset))
+            let room = chunks.isEmpty
+                ? room(first.page.pageSize.pointSize, from: waiting?.normalizedY ?? first.y)
+                : room(notebook.pageSize.pointSize, from: topOnNew)
+            guard let cut = cut(left, width: room.width, available: room.height) else { chunks.append((left, offset)); break }
+            chunks.append((left.attributedSubstring(from: NSRange(location: 0, length: cut.end)), offset))
+            offset += cut.next
+        }
+        var more: [Page] = []
+        if chunks.count > 1 {
+            guard let made = try? storage.createPages(
+                chunks.count - 1, in: notebook, after: first.page.pageNumber,
+                pageSize: notebook.pageSize, backgroundTemplate: notebook.defaultTemplate
+            ), made.count == chunks.count - 1 else { return nil }
+            more = made
         }
 
-        let allPages = storage.fetchPages(in: notebook).sorted { $0.pageNumber < $1.pageNumber }
-        let nextPage: Page
-        if let existing = allPages.first(where: { $0.pageNumber == parentPage.pageNumber + 1 }) {
-            nextPage = existing
-        } else if let made = try? storage.createPage(
-            in: notebook,
-            after: parentPage.pageNumber,
-            pageSize: notebook.pageSize,
-            backgroundTemplate: notebook.defaultTemplate
-        ) {
-            nextPage = made
-        } else {
-            return nil
-        }
-
-        let pageWidth = nextPage.pageSize.pointSize.width
-        let topY = MacDocPageLayout.normalizedTopMargin(pageHeight: nextPage.pageSize.pointSize.height)
-        let marginX = MacDocPageLayout.normalizedHorizontalMargin(pageWidth: pageWidth)
-        let contentWidth = MacDocPageLayout.normalizedContentWidth(pageWidth: pageWidth)
-
-        let pid = nextPage.id
-        let descriptor = FetchDescriptor<PageElement>(
-            predicate: #Predicate<PageElement> { $0.pageId == pid && $0.deletedAt == nil }
-        )
-        let existingOnNext = (try? context.fetch(descriptor)) ?? []
-            .filter { $0.kind == .text }
-        if let reuse = existingOnNext.first(where: { existing in
-            guard let existingText = existing.textContent?.text else { return false }
-            return existingText.isEmpty || existingText == overflow.string
-        }) {
-            if let content = reuse.textContent {
-                commit(attributed: overflow, into: content)
-                reuse.updatedAt = Date()
-                try? context.save()
+        var last: UUID?
+        for (index, chunk) in chunks.enumerated() {
+            let page = index == 0 ? first.page : more[index - 1], size = page.pageSize.pointSize
+            let y = index == 0 ? waiting?.normalizedY ?? first.y : topOnNew
+            let height = min(1 - y, Double((height(of: chunk.text, width: room(size, from: y).width) + bottomPadding) / size.height))
+            if index == 0, let waiting, let content = waiting.textContent {
+                commit(attributed: chunk.text, into: content)
+                waiting.normalizedHeight = height
+                waiting.updatedAt = Date()
+                last = waiting.id
+                continue
             }
-            return reuse.id
+            let element = PageElement(
+                id: UUID(),
+                pageId: page.id,
+                notebookId: notebookId,
+                kind: .text,
+                normalizedX: MacDocPageLayout.normalizedHorizontalMargin(pageWidth: size.width),
+                normalizedY: y,
+                normalizedWidth: MacDocPageLayout.normalizedContentWidth(pageWidth: size.width),
+                normalizedHeight: height,
+                zIndex: index == 0 ? (first.others.map(\.zIndex).max() ?? 0) + 1 : 1
+            )
+            element.textContent = TextContent(
+                text: chunk.text.string,
+                source: source,
+                size: .body,
+                attributedTextData: MacRichTextCodec.encode(chunk.text)
+            )
+            context.insert(element)
+            last = element.id
         }
-
-        let openY: Double
-        if existingOnNext.isEmpty {
-            openY = topY
-        } else {
-            let lowestBottom = existingOnNext
-                .map { $0.normalizedY + $0.normalizedHeight }
-                .max() ?? topY
-            openY = min(0.95, max(topY, lowestBottom + 0.01))
-        }
-
-        let element = PageElement(
-            id: UUID(),
-            pageId: nextPage.id,
-            notebookId: notebookId,
-            kind: .text,
-            normalizedX: marginX,
-            normalizedY: openY,
-            normalizedWidth: contentWidth,
-            normalizedHeight: 0.08,
-            zIndex: (existingOnNext.map(\.zIndex).max() ?? 0) + 1
-        )
-        let content = TextContent(
-            text: overflow.string,
-            source: source,
-            size: .body,
-            attributedTextData: MacRichTextCodec.encode(overflow)
-        )
-        element.textContent = content
-        context.insert(element)
+        thenKeep()
         try? context.save()
-        return element.id
+        return last.map { ($0, chunks.last?.offset ?? 0) }
     }
 
     private static func findSplitIndex(

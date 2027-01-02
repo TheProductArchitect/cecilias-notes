@@ -2415,7 +2415,7 @@ extension StorageService {
         let allSubjects = (try? context.fetch(
             FetchDescriptor<Subject>(predicate: #Predicate { $0.isDeleted == true || $0.deletedAt != nil })
         )) ?? []
-        for s in allSubjects {
+        for s in allSubjects where !s.comesBackForLiveNotebooks() {
             for nb in s.notebooks ?? [] {
                 purgeNotebookFiles(nb)
             }

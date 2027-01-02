@@ -325,6 +325,7 @@ final class TrashService {
     // MARK: - Permanent delete helpers
 
     private func permanentlyDelete(subject: Subject) throws {
+        guard !subject.comesBackForLiveNotebooks() else { return }
         // Hard-delete every notebook under the subject so file
         // cleanup runs. Subject.notebooks cascade rule would drop
         // the rows on its own, but the on-disk files would be

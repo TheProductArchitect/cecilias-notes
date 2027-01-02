@@ -121,6 +121,32 @@ final class ChaosStorageTests: XCTestCase {
         XCTAssertEqual(found.map(\.id), [lib.id])
     }
 
+    /// Old files no note uses are cleared, but not while a library that was
+    /// set aside or copied may need them.
+    @MainActor func test_keptLibrary_keepsItsFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("chaos-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        MediaStorage.ensureDirectoriesExist()
+        let files = [MediaStorage.url(for: .audio, id: UUID()), MediaStorage.url(for: .images, id: UUID(), fileExtension: "jpg"), MediaStorage.url(forPDF: UUID())]
+        defer { files.forEach { try? FileManager.default.removeItem(at: $0) } }
+        for file in files {
+            try Data([1]).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-40 * 86_400)], ofItemAtPath: file.path)
+        }
+        func left() -> Int { files.filter { FileManager.default.fileExists(atPath: $0.path) }.count }
+        let context = ModelContext(try store(dir.appendingPathComponent("t.sqlite")))
+        for folder in ["Kept", "AccountCopies"] {
+            let kept = dir.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: kept.appendingPathComponent("1"), withIntermediateDirectories: true)
+            MediaStorage.purgeAllOrphans(context: context, library: dir)
+            XCTAssertEqual(left(), 3, folder)
+            try FileManager.default.removeItem(at: kept)
+        }
+        MediaStorage.purgeAllOrphans(context: context, library: dir)
+        XCTAssertEqual(left(), 0)
+    }
+
     /// A stroke every 0.3 s without a pause must still be saved along the way.
     @MainActor func test_continuousWriting_isSavedWithinFiveSeconds() {
         var unsavedSince = 0.0, now = 0.0, longest = 0.0

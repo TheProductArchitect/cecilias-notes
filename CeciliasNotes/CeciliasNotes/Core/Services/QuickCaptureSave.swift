@@ -20,6 +20,8 @@ enum QuickCaptureSave {
     @discardableResult
     static func save(title: String, body: String) -> UUID? {
         let storage = StorageService.shared
+        // The library that is open then is an empty stand-in.
+        guard StorageService.launchProblem == nil else { return nil }
         let context = storage.context
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)

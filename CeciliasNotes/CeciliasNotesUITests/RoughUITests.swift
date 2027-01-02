@@ -50,7 +50,13 @@ final class RoughUITests: XCTestCase {
                 let all = app.buttons["Select All"].firstMatch
                 if all.exists { all.tap(); usleep(500_000) }
                 shot("file-\(name)-picked")
-                if done.isEnabled { done.tap(); sleep(4); shot("file-\(name)-in") }
+                if done.isEnabled {
+                    done.tap(); let start = Date()
+                    while Date().timeIntervalSince(start) < 60, !((try? fm.contentsOfDirectory(atPath: setup.inbox)) ?? []).isEmpty { usleep(500_000) }
+                    print("CN-ROUGH \(name): in after \(Int(Date().timeIntervalSince(start))) s")
+                    XCTAssertEqual(try? fm.contentsOfDirectory(atPath: setup.inbox), [], "\(name) was not imported")
+                    sleep(4); shot("file-\(name)-in")
+                }
             }
             if app.state == .runningForeground { app.swipeUp(); sleep(1) }
             let left = (try? fm.contentsOfDirectory(atPath: setup.inbox)) ?? []
@@ -59,6 +65,34 @@ final class RoughUITests: XCTestCase {
             app.terminate()
         }
         try? fm.removeItem(atPath: setup.inbox)
+    }
+
+    /// Settings opened, and the app left and reopened, while a long PDF is added.
+    func test_otherThingsDuringALongImport() throws {
+        let fm = FileManager.default, name = "g-300-pages.pdf"
+        try? fm.removeItem(atPath: setup.inbox)
+        try fm.createDirectory(atPath: setup.inbox, withIntermediateDirectories: true)
+        try fm.copyItem(atPath: "/tmp/cn-chaos/rough/\(name)", toPath: "\(setup.inbox)/\(name)")
+        launch(try freshRoot("long"), ["-CNKeepShareInbox"])
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        let all = app.buttons["Select All"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 10)); all.tap()
+        XCTAssertTrue(app.buttons["Deselect All"].firstMatch.waitForExistence(timeout: 5)); done.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'importing'")).firstMatch.waitForExistence(timeout: 3), "it says so")
+        shot("importing")
+        XCUIDevice.shared.press(.home); sleep(1); app.activate(); sleep(1)
+        XCTAssertFalse(app.buttons["Done"].firstMatch.exists, "the same file is not offered again")
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 3)); settings.tap()
+        let start = Date()
+        while Date().timeIntervalSince(start) < 40, !((try? fm.contentsOfDirectory(atPath: setup.inbox)) ?? []).isEmpty { usleep(500_000) }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: setup.inbox), [])
+        sleep(4); shot("settings-still-open")
+        closeSheet(); sleep(2); shot("library")
+        let books = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] '300'"))
+        XCTAssertTrue(books.firstMatch.waitForExistence(timeout: 5)); books.firstMatch.tap()
+        XCTAssertTrue(app.waitForEditor(timeout: 15), "touches still work"); shot("opened")
     }
 
     /// The everyday path on an unusual device.

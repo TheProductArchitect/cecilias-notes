@@ -8,13 +8,17 @@ import CoreData
 final class CloudEvents: ObservableObject {
     static let shared = CloudEvents()
 
+    enum Kind { case setup, upload, download }
+
     enum Trouble: Equatable {
         case offline
         case message(String)
     }
 
     @Published private(set) var working = 0
-    @Published private(set) var trouble: Trouble?
+    /// Downloads can work while uploads fail, so each keeps its own.
+    @Published private var troubles: [Kind: Trouble] = [:]
+    var trouble: Trouble? { troubles[.upload] ?? troubles[.download] ?? troubles[.setup] }
     @Published private(set) var finished: Date?
 
     /// Called before the library opens, so the first event is not missed.
@@ -25,16 +29,21 @@ final class CloudEvents: ObservableObject {
     ) { note in
         guard let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey]
             as? NSPersistentCloudKitContainer.Event else { return }
-        let ended = event.endDate, moves = event.type != .setup
-        let trouble = event.succeeded ? nil : event.error.map(describe)
-        MainActor.assumeIsolated { shared.take(ended: ended, moves: moves, trouble: trouble) }
+        let ended = event.endDate
+        let kind: Kind = switch event.type {
+        case .export: .upload
+        case .import: .download
+        default: .setup
+        }
+        let trouble = event.succeeded ? nil : event.error.map(describe) ?? .message("iCloud could not sync. Your notes are safe on this device.")
+        MainActor.assumeIsolated { shared.take(kind, ended: ended, trouble: trouble) }
     } }()
 
-    func take(ended: Date?, moves: Bool, trouble: Trouble?) {
+    func take(_ kind: Kind, ended: Date?, trouble: Trouble?) {
         guard let ended else { working += 1; return }
         working = max(0, working - 1)
-        self.trouble = trouble
-        if trouble == nil, moves { finished = ended }
+        troubles[kind] = trouble
+        if kind != .setup, self.trouble == nil { finished = ended }
     }
 
     nonisolated static func describe(_ error: Error) -> Trouble {

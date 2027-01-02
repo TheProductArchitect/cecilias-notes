@@ -490,7 +490,8 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
         private func focusTextView(atClickY clickY: CGFloat?, in textView: NSTextView) {
             textView.window?.makeFirstResponder(textView)
             guard let clickY else {
-                textView.setSelectedRange(NSRange(location: 0, length: 0))
+                let caret = min(MacPendingTextCursor.takeCaret(elementId: element.id) ?? 0, (textView.string as NSString).length)
+                textView.setSelectedRange(NSRange(location: caret, length: 0))
                 return
             }
             let point = NSPoint(
@@ -525,7 +526,7 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
             let length = (tv.string as NSString).length
             if length != lastPersistedLength {
                 lastPersistedLength = length
-                maybeSplitOverflow(from: tv)
+                maybeSplitOverflow(from: tv, writing: true)
             }
         }
 
@@ -550,7 +551,7 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
             if edited {
                 flushSave(from: tv)
                 syncLayout(from: tv, commit: true)
-                maybeSplitOverflow(from: tv)
+                maybeSplitOverflow(from: tv, writing: false)
             }
             slash.dismiss()
             MacStateUpdates.deferred { [onEndEdit] in onEndEdit() }
@@ -614,7 +615,11 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
             )
         }
 
-        private func maybeSplitOverflow(from textView: NSTextView) {
+        private func maybeSplitOverflow(from textView: NSTextView, writing: Bool) {
+            // What was just typed is still waiting to be saved; the split works on
+            // what is saved, and a later save must not bring the whole text back.
+            if writing, (container?.bounds.height ?? 0) > 0, element.textContent?.text != textView.string,
+               MacTextElementSplitter.mayOverflow(textView.attributedString(), element: element, page: page) { flushSave(from: textView) }
             guard let content = element.textContent else { return }
             MacPageElementReflow.makeRoom(onPage: page.id)
             let originY = MacPageElementReflow.top(of: element)
@@ -625,10 +630,11 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
                 originY: originY
             ) else { return }
 
-            let fit = MacRichTextCodec.decode(from: content)
+            let fit = MacRichTextCodec.decode(from: content), caret = textView.selectedRange().location
             if textView.attributedString() != fit {
                 textView.textStorage?.setAttributedString(fit)
             }
+            lastPersistedLength = fit.length
             container?.growToFit()
 
             MacRecordingSession.shared.retargetIfWriting(
@@ -636,6 +642,10 @@ struct MacDocGrowingRichTextEditor: NSViewRepresentable {
                 to: split.continuationElementId,
                 consumedUTF16: split.overflowStartUTF16
             )
+            // Go along with the words being written, and nowhere else.
+            guard writing else { return }
+            guard caret > fit.length else { return textView.setSelectedRange(NSRange(location: caret, length: 0)) }
+            MacPendingTextCursor.set(elementId: split.continuationElementId, caret: max(0, caret - split.overflowStartUTF16))
             NotificationCenter.default.post(
                 name: .macFocusTextBlock,
                 object: nil,

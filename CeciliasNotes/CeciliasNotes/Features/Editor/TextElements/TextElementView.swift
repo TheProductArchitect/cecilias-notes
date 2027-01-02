@@ -80,7 +80,7 @@ struct TextElementView: View {
     /// rule "nothing extends past the page" is enforced for text by
     /// making the block span the full content width (no horizontal
     /// resize) and pinning the left edge to this margin.
-    private static let pageMargin: CGFloat = 32
+    static let pageMargin: CGFloat = 32
 
     private var width: CGFloat {
         max(40, pageSize.width - 2 * Self.pageMargin)
@@ -229,7 +229,11 @@ struct TextElementView: View {
             }
             // Showing text is not an edit: saved again, it would go back
             // and forth between devices.
-            if newValue != seeded { schedulePersist(newValue) }
+            guard newValue != seeded else { return }
+            // From the first edit on everything counts, also going back to
+            // what was shown.
+            seeded = nil
+            schedulePersist(newValue)
         }
         .onDisappear {
             flushPendingPersist()

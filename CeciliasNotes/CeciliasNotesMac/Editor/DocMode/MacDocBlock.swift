@@ -505,6 +505,7 @@ private struct MacDocInlineRecordingChrome: View {
     let elapsed: Double
     @Environment(\.theme) private var theme
     @State private var pulsing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
@@ -512,7 +513,7 @@ private struct MacDocInlineRecordingChrome: View {
                 .fill(Color.red.opacity(0.9))
                 .frame(width: 6, height: 6)
                 .scaleEffect(pulsing ? 1.2 : 0.9)
-                .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: pulsing)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: pulsing)
                 .onAppear { pulsing = true }
 
             Text(format(elapsed))

@@ -43,10 +43,16 @@ struct MacDocExportPageView: View {
             .offset(x: rect.minX, y: rect.minY)
     }
 
+    private func source(of mark: HighlightContent) -> PageElement? {
+        elements.first { $0.pdfPageContent?.id == mark.pdfPageContentId }
+    }
+
     private func frame(of element: PageElement) -> CGRect {
         var x = element.normalizedX, y = element.normalizedY, width = element.normalizedWidth, height = element.normalizedHeight
-        if let mark = element.highlightContent {
-            (x, y, width, height) = (mark.rectOriginX, mark.rectOriginY, mark.rectWidth, mark.rectHeight)
+        // A highlight is placed on its PDF, wherever that is on the page.
+        if let mark = element.highlightContent, let pdf = source(of: mark) {
+            (x, y) = (pdf.normalizedX + mark.rectOriginX * pdf.normalizedWidth, pdf.normalizedY + mark.rectOriginY * pdf.normalizedHeight)
+            (width, height) = (mark.rectWidth * pdf.normalizedWidth, mark.rectHeight * pdf.normalizedHeight)
         }
         if element.kind == .text {
             x = MacDocPageLayout.normalizedHorizontalMargin(pageWidth: size.width)
@@ -78,7 +84,7 @@ struct MacDocExportPageView: View {
         case .shape:
             if let content = element.shapeContent { MacDocShapePreview(content: content).environment(\.theme, theme) }
         case .highlight:
-            if let mark = element.highlightContent { highlight(mark, size: size) }
+            if let mark = element.highlightContent, source(of: mark) != nil { highlight(mark) }
         case .audio:
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: "waveform").foregroundStyle(theme.accent)
@@ -103,11 +109,12 @@ struct MacDocExportPageView: View {
     }
 
     @ViewBuilder
-    private func highlight(_ mark: HighlightContent, size: CGSize) -> some View {
+    private func highlight(_ mark: HighlightContent) -> some View {
+        let colour = theme.highlightPalette[mark.colorVariant] ?? theme.highlightPalette["yellow"] ?? .yellow
         switch mark.style {
-        case .highlight: (theme.stickyNotePalette[mark.colorVariant] ?? .yellow).opacity(0.4)
-        case .underline: Color.black.frame(height: 1.5).frame(maxHeight: .infinity, alignment: .bottom)
-        case .strikethrough: Color.black.frame(height: 1.5).frame(maxHeight: .infinity, alignment: .center)
+        case .highlight: colour.opacity(0.4)
+        case .underline: colour.frame(height: 1.5).frame(maxHeight: .infinity, alignment: .bottom)
+        case .strikethrough: colour.frame(height: 1.5).frame(maxHeight: .infinity, alignment: .center)
         }
     }
 }

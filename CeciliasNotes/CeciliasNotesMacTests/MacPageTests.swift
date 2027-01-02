@@ -83,6 +83,102 @@ final class MacPageTests: XCTestCase {
         XCTAssertEqual(far.normalizedY, 0.7); XCTAssertEqual(photo.normalizedY, 0.15)
     }
 
+    private func texts(_ notebook: Notebook) throws -> [[PageElement]] {
+        let id = notebook.id
+        let all = try storage.context.fetch(FetchDescriptor<PageElement>(predicate: #Predicate { $0.notebookId == id && $0.deletedAt == nil }))
+        return storage.fetchPages(in: notebook).sorted { $0.pageNumber < $1.pageNumber }.map { page in
+            all.filter { $0.pageId == page.id && $0.kind == .text }.sorted { $0.normalizedY < $1.normalizedY }
+        }
+    }
+
+    private func assertFits(_ pages: [[PageElement]], file: StaticString = #filePath, line: UInt = #line) {
+        for element in pages.joined() {
+            XCTAssertNil(MacTextElementSplitter.mayOverflow(MacRichTextCodec.decode(from: element.textContent!), element: element, page: storage.fetchPage(id: element.pageId)!) ? "runs off the page" : nil, file: file, line: line)
+        }
+    }
+
+    /// Ten pages of text pasted into one block.
+    func test_longText_goesOverAsManyPagesAsItTakes() throws {
+        let (notebook, page) = try makePage()
+        let second = try storage.createPage(in: notebook, after: 1)
+        _ = add(.stroke, CGRect(x: 0, y: 0, width: 1, height: 1), to: second, in: notebook) { $0.strokeContent = StrokeContent(strokeData: Data()) }
+        let long = (1...6000).map { "word\($0)" }.joined(separator: " ")
+        let block = add(.text, CGRect(x: 0.06, y: 0.05, width: 0.88, height: 0.5), to: page, in: notebook) { $0.textContent = TextContent(text: long, source: .typed, size: .body) }
+        try storage.context.save()
+        let split = try XCTUnwrap(MacTextElementSplitter.splitIfNeeded(element: block, content: XCTUnwrap(block.textContent), pageSize: page.pageSize.pointSize, originY: MacPageElementReflow.top(of: block)))
+        let pages = try texts(notebook)
+        XCTAssertGreaterThan(pages.count, 5)
+        XCTAssertEqual(pages.joined().flatMap { $0.textContent!.text.split(separator: " ") }, long.split(separator: " "))
+        XCTAssertLessThan(try XCTUnwrap(pages[1].first).normalizedY, 0.1, "the top of a page with only handwriting")
+        assertFits(pages)
+        let last = try XCTUnwrap(pages.last?.last)
+        XCTAssertEqual(last.id, split.continuationElementId)
+        XCTAssertEqual((long as NSString).substring(from: split.overflowStartUTF16), last.textContent?.text)
+    }
+
+    /// Blocks pushed past the end of the page go on to the next one.
+    func test_growingText_pushesBlocksOntoTheNextPage() throws {
+        let (notebook, page) = try makePage()
+        let ten = (1...150).map { "line\($0)" }.joined(separator: " ")
+        func text(_ y: Double, _ height: Double, _ words: String) -> PageElement { add(.text, CGRect(x: 0.06, y: y, width: 0.88, height: height), to: page, in: notebook) { $0.textContent = TextContent(text: words, source: .typed, size: .body) } }
+        let first = text(0.05, 0.85, "a"), second = text(0.3, 0.2, ten), third = text(0.5, 0.05, "end")
+        try storage.context.save()
+        MacPageElementReflow.makeRoom(onPage: page.id)
+        let pages = try texts(notebook)
+        XCTAssertEqual(pages.map { $0.map(\.id) }, [[first.id], [second.id, third.id]])
+        assertFits(pages)
+    }
+
+    /// Typing at the end of a full page goes on, in order, on the next one.
+    func test_typingPastTheEndOfAPage_keepsTheWordsInOrder() async throws {
+        let (notebook, page) = try makePage()
+        let start = (1...160).map { "word\($0)" }.joined(separator: " ")
+        let block = add(.text, CGRect(x: 0.06, y: 0.86, width: 0.88, height: 0.05), to: page, in: notebook) { $0.textContent = TextContent(text: "one", source: .typed, size: .body) }
+        try storage.context.save()
+        func editor(_ element: PageElement, _ page: Page) -> (NSTextView, MacDocGrowingRichTextEditor.Coordinator) {
+            let coordinator = MacDocGrowingRichTextEditor.Coordinator(element: element, notebook: notebook, page: page, modelContext: storage.context, pageDisplayHeight: 842, richTextController: MacRichTextController(), onWritingBegan: {}, onEndEdit: {})
+            let box = MacDocTextContainer(frame: NSRect(x: 0, y: 0, width: 500, height: 60)), text = box.textView
+            text.delegate = coordinator
+            coordinator.attach(textView: text, in: box)
+            return (text, coordinator)
+        }
+        var (view, coordinator) = editor(block, page)
+        view.setSelectedRange(NSRange(location: 3, length: 0))
+        var current = block.id
+        let focus = NotificationCenter.default.addObserver(forName: .macFocusTextBlock, object: nil, queue: nil) { note in
+            let id = note.userInfo?[MacTranscriptionKeys.elementId] as? UUID
+            MainActor.assumeIsolated { current = id ?? current }
+        }
+        defer { NotificationCenter.default.removeObserver(focus) }
+        for character in " " + start {
+            view.insertText(String(character), replacementRange: view.selectedRange())
+            if coordinator.element.id != current {
+                coordinator.flushSave()
+                let element = try XCTUnwrap(texts(notebook).joined().first { $0.id == current })
+                (view, coordinator) = editor(element, try XCTUnwrap(storage.fetchPage(id: element.pageId)))
+            }
+        }
+        coordinator.flushSave()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNotEqual(current, block.id, "it went on to the next page")
+        XCTAssertEqual(try texts(notebook).joined().flatMap { $0.textContent!.text.split(whereSeparator: \.isWhitespace) }.joined(separator: " "), "one " + start)
+    }
+
+    /// A highlight stays on its words when the PDF fills half the page.
+    func test_exportedHighlight_isOnItsPDF() throws {
+        let (notebook, page) = try makePage()
+        let pdf = add(.pdfPage, CGRect(x: 0, y: 0, width: 1, height: 0.5), to: page, in: notebook) { $0.pdfPageContent = PDFPageContent(pdfDocumentId: UUID(), pageIndex: 0, originalPageWidth: 600, originalPageHeight: 400) }
+        let mark = add(.highlight, CGRect(x: 0, y: 0, width: 1, height: 1), to: page, in: notebook) { $0.highlightContent = HighlightContent(pdfPageContentId: pdf.pdfPageContent!.id, rectOriginX: 0.25, rectOriginY: 0.8, rectWidth: 0.5, rectHeight: 0.1, style: .highlight, colorVariant: "yellow") }
+        let size = page.pageSize.pointSize
+        let renderer = ImageRenderer(content: MacDocExportPageView(page: page, elements: [pdf, mark], ink: nil, pdfPages: [:]))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        func marked(_ y: Double) throws -> Bool {
+            let colour = try XCTUnwrap(bitmap.colorAt(x: Int(size.width * 0.5), y: Int(size.height * y))?.usingColorSpace(.sRGB))
+            return max(colour.redComponent, colour.greenComponent, colour.blueComponent) - min(colour.redComponent, colour.greenComponent, colour.blueComponent) > 0.15
+        }
+        XCTAssertTrue(try marked(0.425)); XCTAssertFalse(try marked(0.85)); XCTAssertFalse(try marked(0.47))
+    }
+
     private func order(_ page: Page) -> [UUID] { MacBlockMove.blocks(on: page.id).map(\.id) }
 
     func test_movingARecording_ordersUndoesAndChangesPage() throws {

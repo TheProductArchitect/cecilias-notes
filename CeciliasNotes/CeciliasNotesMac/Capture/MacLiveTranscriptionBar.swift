@@ -7,6 +7,7 @@ struct MacLiveTranscriptionBar: View {
     @ObservedObject private var feed = MacRecordingSession.shared.feed
     @Environment(\.theme) private var theme
     @State private var pulsing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if session.mode.isTranscribing {
@@ -31,7 +32,7 @@ struct MacLiveTranscriptionBar: View {
                 .fill(Color.red)
                 .frame(width: 8, height: 8)
                 .scaleEffect(pulsing ? 1.15 : 0.92)
-                .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulsing)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulsing)
                 .onAppear { pulsing = true }
 
             Text("live transcription")

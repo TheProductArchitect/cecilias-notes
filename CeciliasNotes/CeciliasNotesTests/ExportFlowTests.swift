@@ -48,6 +48,19 @@ final class ExportFlowTests: XCTestCase {
         return (result, doc)
     }
 
+    /// The stored height of text nobody has edited is a guess.
+    func test_longText_isExportedToItsLastWord() async throws {
+        let long = (1...1500).map { "word\($0)" }.joined(separator: " ")
+        let id = try XCTUnwrap(QuickCaptureSave.save(title: "Article", body: long))
+        let shared = StorageService.shared
+        let notebook = try XCTUnwrap(shared.fetchAllNotebooks().first { $0.id == id })
+        let result = try await ExportService.shared.exportNotebook(notebook, pages: shared.fetchPages(in: notebook), options: ExportOptions(), progress: { _ in })
+        outputs.append(result.fileURL)
+        let words = Set((PDFDocument(url: result.fileURL)?.string ?? "").split(whereSeparator: \.isWhitespace).map(String.init))
+        let missing = (1...1500).filter { !words.contains("word\($0)") }
+        XCTAssertTrue(missing.isEmpty, "missing \(missing.count), first \(missing.first ?? 0)")
+    }
+
     // MARK: PageRange
 
     func test_pageRange_resolve() {

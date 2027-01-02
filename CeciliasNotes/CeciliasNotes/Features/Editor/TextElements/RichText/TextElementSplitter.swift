@@ -25,12 +25,7 @@ enum TextElementSplitter {
     /// agrees with what the user can visually see fits.
     private static let bottomPadding: CGFloat = 6
 
-    /// Width / placement constants for the continuation element on
-    /// the new page — mirrors `DictationFlowCommit`'s constants so
-    /// dictation and typed-overflow blocks lay out identically.
-    private static let textElementWidth: Double  = 0.8
     private static let textElementTopInset: Double = 0.08
-    private static let textElementInitialHeight: Double = 0.5
 
     /// Run the split check. Returns true if a split happened (the
     /// caller should refresh fetched elements / pages).
@@ -59,8 +54,14 @@ enum TextElementSplitter {
         let fit = attributed.attributedSubstring(from: NSRange(location: 0, length: snapped))
         guard let overflow = rest(of: attributed, after: snapped) else { return false }
 
-        // Persist the fit-portion back into the current row.
-        commit(attributed: fit, into: content)
+        // The rest goes onto the next page first: were there no room for it,
+        // the text must stay whole.
+        guard placeOverflow(
+            overflow: overflow,
+            afterPageId: element.pageId,
+            notebookId: element.notebookId,
+            thenKeep: { commit(attributed: fit, into: content) }
+        ) else { return false }
         // Splitting is a user-edit on this page — invalidate the
         // inkbook stash so the mirror reflects the post-split text.
         Page.clearInkbookStash(
@@ -68,12 +69,6 @@ enum TextElementSplitter {
             context: StorageService.shared.context
         )
 
-        // Place overflow on the next page (creating one if needed).
-        placeOverflow(
-            overflow: overflow,
-            afterPageId: element.pageId,
-            notebookId: element.notebookId
-        )
         return true
     }
 
@@ -97,8 +92,9 @@ enum TextElementSplitter {
     private static func placeOverflow(
         overflow: NSAttributedString,
         afterPageId: UUID,
-        notebookId: UUID
-    ) {
+        notebookId: UUID,
+        thenKeep: () -> Void
+    ) -> Bool {
         let storage = StorageService.shared
         let context = storage.context
 
@@ -107,7 +103,7 @@ enum TextElementSplitter {
         )
         guard let notebook = try? context.fetch(notebookDescriptor).first,
               let parentPage = storage.fetchPage(id: afterPageId) else {
-            return
+            return false
         }
 
         // Prefer the existing next page; create one only when this
@@ -115,7 +111,7 @@ enum TextElementSplitter {
         // the end of page N flows into page N+1 if it already
         // exists, joining at the top.
         let allPages = storage.fetchPages(in: notebook).sorted { $0.pageNumber < $1.pageNumber }
-        let nextPage: Page
+        var nextPage: Page
         if let existing = allPages.first(where: { $0.pageNumber == parentPage.pageNumber + 1 }) {
             nextPage = existing
         } else if let made = try? storage.createPage(
@@ -126,7 +122,7 @@ enum TextElementSplitter {
         ) {
             nextPage = made
         } else {
-            return
+            return false
         }
 
         // Find an open Y on the next page: scan existing non-deleted
@@ -140,17 +136,26 @@ enum TextElementSplitter {
                 $0.pageId == pid && $0.deletedAt == nil
             }
         )
-        let existingOnNext = (try? context.fetch(descriptor)) ?? []
-        let openY: Double
+        // Handwriting is stored as covering the whole page.
+        var existingOnNext = ((try? context.fetch(descriptor)) ?? []).filter { $0.kind != .stroke }
+        var openY: Double
         if existingOnNext.isEmpty {
             openY = textElementTopInset
         } else {
             let lowestBottom = existingOnNext
                 .map { $0.normalizedY + $0.normalizedHeight }
                 .max() ?? textElementTopInset
-            // Small gap below the existing content; clamp so we
-            // don't push the new element past the page bottom.
-            openY = min(0.95, max(textElementTopInset, lowestBottom + 0.01))
+            openY = max(textElementTopInset, lowestBottom + 0.01)
+        }
+        // That page is full: a new one goes in between.
+        if openY > 0.85 {
+            guard let made = try? storage.createPage(
+                in: notebook, after: parentPage.pageNumber,
+                pageSize: notebook.pageSize, backgroundTemplate: notebook.defaultTemplate
+            ) else { return false }
+            nextPage = made
+            existingOnNext = []
+            openY = textElementTopInset
         }
 
         // As many more pages as it takes, so that nothing is left out of
@@ -174,15 +179,16 @@ enum TextElementSplitter {
         if more.count < chunks.count - 1 { chunks = [overflow] }
         for (index, chunk) in chunks.enumerated() {
             let page = index == 0 ? nextPage : more[index - 1]
+            let size = page.pageSize.pointSize, top = index == 0 ? openY : textElementTopInset
             let element = PageElement(
                 id: UUID(),
                 pageId: page.id,
                 notebookId: notebookId,
                 kind: .text,
-                normalizedX: (1 - textElementWidth) / 2,
-                normalizedY: index == 0 ? openY : textElementTopInset,
-                normalizedWidth: textElementWidth,
-                normalizedHeight: textElementInitialHeight,
+                normalizedX: TextElementView.pageMargin / size.width,
+                normalizedY: top,
+                normalizedWidth: 1 - 2 * TextElementView.pageMargin / size.width,
+                normalizedHeight: min(1 - top, (height(of: chunk, width: size.width - 2 * TextElementView.pageMargin) + bottomPadding) / size.height),
                 zIndex: index == 0 ? (existingOnNext.map(\.zIndex).max() ?? 0) + 1 : 1
             )
             element.textContent = TextContent(
@@ -193,6 +199,7 @@ enum TextElementSplitter {
             )
             context.insert(element)
         }
+        thenKeep()
         do {
             try context.save()
         } catch {
@@ -211,6 +218,7 @@ enum TextElementSplitter {
         // immediately rather than waiting on the next view-tree
         // invalidation.
         NotificationCenter.default.post(name: .textElementsChanged, object: nil)
+        return true
     }
 
     // MARK: - What fits

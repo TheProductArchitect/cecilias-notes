@@ -169,6 +169,33 @@ final class PageAndTrashFlowTests: XCTestCase {
         XCTAssertTrue(rows.isEmpty, "emptied notebook is permanently gone")
     }
 
+    /// A notebook that is live inside a trashed subject (restored on another
+    /// device, say) survives every way of emptying Trash.
+    func test_emptyingTrash_keepsLiveNotebookOfTrashedSubject() throws {
+        let empties: [(Subject) throws -> Void] = [
+            { _ in try self.trash.emptyTrash() },
+            { _ in try self.storage.emptyTrash() },
+            { try self.trash.permanentlyDelete(try XCTUnwrap(self.trashItem($0.id))) },
+        ]
+        for (i, empty) in empties.enumerated() {
+            let subject = Subject(name: "S\(i)", colorHex: "#000000")
+            let live = Notebook(title: "live \(i)", subjectId: subject.id, coverColorHex: "#000000")
+            let gone = Notebook(title: "gone \(i)", subjectId: subject.id, coverColorHex: "#000000")
+            let context = container.mainContext
+            [live, gone].forEach { context.insert($0) }
+            context.insert(subject)
+            live.subject = subject; gone.subject = subject
+            for thing in [subject] { thing.isDeleted = true; thing.deletedAt = Date() }
+            gone.isDeleted = true; gone.deletedAt = Date()
+            try context.save()
+            let liveId = live.id, goneId = gone.id
+            try empty(subject)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<Notebook>(predicate: #Predicate { $0.id == liveId })), 1, "way \(i)")
+            if i < 2 { XCTAssertEqual(try context.fetchCount(FetchDescriptor<Notebook>(predicate: #Predicate { $0.id == goneId })), 0, "way \(i)") }
+            XCTAssertNil(subject.deletedAt, "the subject is back, so the notebook can be found")
+        }
+    }
+
     func test_permanentlyDeletePage_leavesSiblingsIntact() throws {
         let nb = try makeNotebook(pages: 3)
         let ids = pageIds(nb)

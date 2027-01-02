@@ -587,9 +587,13 @@ final class ExportService {
                     ]
                 )
             }
-            place(element, ctx, bounds) {
-                attrStr.draw(with: $0, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            }
+            // As wide as the editor shows it, and as tall as it is: the
+            // stored height is only a guess until the text has been edited.
+            attrStr.draw(
+                with: CGRect(x: TextElementView.pageMargin, y: element.normalizedY * bounds.height,
+                             width: max(40, bounds.width - 2 * TextElementView.pageMargin), height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+            )
         }
     }
 

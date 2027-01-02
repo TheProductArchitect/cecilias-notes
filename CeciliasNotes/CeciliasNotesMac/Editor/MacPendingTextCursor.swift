@@ -9,6 +9,11 @@ enum MacPendingTextCursor {
         clickYByElementId[elementId] = clickYInBlock
     }
 
+    private static var caretByElementId: [UUID: Int] = [:]
+
+    static func set(elementId: UUID, caret: Int) { caretByElementId[elementId] = caret }
+    static func takeCaret(elementId: UUID) -> Int? { caretByElementId.removeValue(forKey: elementId) }
+
     static func take(elementId: UUID) -> CGFloat? {
         clickYByElementId.removeValue(forKey: elementId)
     }

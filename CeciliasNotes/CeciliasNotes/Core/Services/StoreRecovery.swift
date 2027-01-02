@@ -70,6 +70,12 @@ nonisolated enum StoreRecovery {
         for name in old { try? fm.removeItem(at: copies.appendingPathComponent(name)) }
     }
 
+    static func hasKeptLibraries(in folder: URL) -> Bool {
+        ["Kept", "AccountCopies"].contains {
+            !((try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent($0).path)) ?? []).isEmpty
+        }
+    }
+
     private static func files(of storeURL: URL) -> [String] {
         let name = storeURL.lastPathComponent
         return [name + "-wal", name + "-shm", name + "-journal",

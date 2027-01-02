@@ -231,27 +231,71 @@ enum MediaStorage {
     /// Scans are often stored sideways with a note to turn them, and some
     /// pages don't start at 0,0. Everything here (drawing, highlights, export)
     /// expects neither, so such a file is rewritten once, text included.
+    /// Only such pages are redrawn, and links keep working everywhere.
     /// Nil when nothing needed doing.
-    nonisolated private static func upright(_ document: PDFDocument, at url: URL) -> PDFDocument? {
-        let pages = (0..<document.pageCount).compactMap { document.page(at: $0) }
-        guard !document.isLocked, pages.count == document.pageCount,
-              pages.contains(where: { $0.rotation % 360 != 0 || $0.bounds(for: .mediaBox).origin != .zero }) else { return nil }
-        let temporary = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".tmp")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        guard let context = CGContext(temporary as CFURL, mediaBox: nil, nil) else { return nil }
-        for page in pages {
-            autoreleasepool {
-                let box = page.bounds(for: .mediaBox).size
-                let turned = page.rotation % 180 != 0
-                var sheet = CGRect(x: 0, y: 0, width: turned ? box.height : box.width, height: turned ? box.width : box.height)
+    nonisolated static func upright(_ document: PDFDocument, at url: URL) -> PDFDocument? {
+        let count = document.pageCount
+        let pages = (0..<count).compactMap { document.page(at: $0) }
+        guard !document.isLocked, pages.count == count else { return nil }
+        let turned = pages.indices.filter { pages[$0].rotation % 360 != 0 || pages[$0].bounds(for: .mediaBox).origin != .zero }
+        guard !turned.isEmpty else { return nil }
+
+        var redrawn: [Int: (page: PDFPage, turn: CGAffineTransform)] = [:], sources: [PDFDocument] = []
+        for index in turned {
+            let drawn: PDFDocument? = autoreleasepool {
+                let page = pages[index], box = page.bounds(for: .mediaBox).size, sideways = page.rotation % 180 != 0
+                var sheet = CGRect(x: 0, y: 0, width: sideways ? box.height : box.width, height: sideways ? box.width : box.height)
+                let data = NSMutableData()
+                guard let consumer = CGDataConsumer(data: data), let context = CGContext(consumer: consumer, mediaBox: &sheet, nil) else { return nil }
                 context.beginPage(mediaBox: &sheet)
                 page.draw(with: .mediaBox, to: context)
                 context.endPage()
+                context.closePDF()
+                return PDFDocument(data: data as Data)
+            }
+            guard let drawn, let new = drawn.page(at: 0) else { return nil }
+            sources.append(drawn)
+            redrawn[index] = (new, pages[index].transform(for: .mediaBox))
+        }
+
+        let old = Dictionary(uniqueKeysWithValues: turned.map { (ObjectIdentifier(pages[$0]), $0) })
+        func moved(_ destination: PDFDestination?) -> PDFDestination? {
+            guard let destination, let page = destination.page, let index = old[ObjectIdentifier(page)], let new = redrawn[index] else { return nil }
+            var point = destination.point
+            if point.x != kPDFDestinationUnspecifiedValue, point.y != kPDFDestinationUnspecifiedValue { point = point.applying(new.turn) }
+            return PDFDestination(page: new.page, at: point)
+        }
+        func target(of link: PDFAnnotation) -> PDFDestination? { link.destination ?? (link.action as? PDFActionGoTo)?.destination }
+
+        for (index, page) in pages.enumerated() {
+            for link in page.annotations where link.type == "Link" {
+                if let new = redrawn[index] {
+                    let copy = PDFAnnotation(bounds: link.bounds.applying(new.turn), forType: .link, withProperties: nil)
+                    if let goal = target(of: link) { copy.action = PDFActionGoTo(destination: moved(goal) ?? goal) }
+                    else if let address = link.url ?? (link.action as? PDFActionURL)?.url { copy.action = PDFActionURL(url: address) }
+                    else { continue }
+                    new.page.addAnnotation(copy)
+                } else if let goal = moved(target(of: link)) {
+                    link.action = PDFActionGoTo(destination: goal)
+                }
             }
         }
-        context.closePDF()
-        guard let result = PDFDocument(url: temporary), result.pageCount == pages.count,
-              (try? FileManager.default.replaceItemAt(url, withItemAt: temporary)) != nil else { return nil }
+        func follow(_ entry: PDFOutline) {
+            if let goal = moved(entry.destination ?? (entry.action as? PDFActionGoTo)?.destination) { entry.destination = goal }
+            for i in 0..<entry.numberOfChildren { entry.child(at: i).map(follow) }
+        }
+        document.outlineRoot.map(follow)
+        for index in turned {
+            guard let new = redrawn[index] else { continue }
+            document.insert(new.page, at: index)
+            document.removePage(at: index + 1)
+        }
+
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".tmp")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let written = withExtendedLifetime(sources) { document.write(to: temporary) }
+        guard written, let result = PDFDocument(url: temporary), result.pageCount == count,
+              (try? FileManager.default.replaceItemAt(url, withItemAt: temporary)) != nil else { return PDFDocument(url: url) }
         return PDFDocument(url: url) ?? result
     }
 
@@ -302,8 +346,8 @@ enum MediaStorage {
     static func purgeOrphanedPDFs(context: ModelContext) {
         let fm = FileManager.default
         let pdfFiles = (try? fm.contentsOfDirectory(at: pdfDirectory, includingPropertiesForKeys: nil)) ?? []
-        let descriptor = FetchDescriptor<PDFPageContent>()
-        let activeContents = (try? context.fetch(descriptor)) ?? []
+        // Not knowing what is in use is not the same as nothing being in use.
+        guard let activeContents = try? context.fetch(FetchDescriptor<PDFPageContent>()) else { return }
         let referencedIds = Set(activeContents.map(\.pdfDocumentId))
         let referencedPreviewNames = Set(activeContents.compactMap(\.previewImageFilename))
 
@@ -343,8 +387,7 @@ enum MediaStorage {
         let fm = FileManager.default
         let dir = directory(for: .images)
         let imageFiles = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        let descriptor = FetchDescriptor<ImageContent>()
-        let active = (try? context.fetch(descriptor)) ?? []
+        guard let active = try? context.fetch(FetchDescriptor<ImageContent>()) else { return }
         let referencedIds = Set(active.map(\.id))
         for fileURL in imageFiles {
             let stem = fileURL.deletingPathExtension().lastPathComponent
@@ -362,8 +405,7 @@ enum MediaStorage {
     /// entity.
     static func purgeOrphanedAudio(context: ModelContext) {
         let fm = FileManager.default
-        let descriptor = FetchDescriptor<AudioContent>()
-        let active = (try? context.fetch(descriptor)) ?? []
+        guard let active = try? context.fetch(FetchDescriptor<AudioContent>()) else { return }
         let referencedIds = Set(active.map(\.id))
         for category in [Category.audio, Category.lectures] {
             let dir = directory(for: category)
@@ -381,7 +423,9 @@ enum MediaStorage {
     /// Umbrella that runs every orphan sweep in sequence. Cheap to
     /// call repeatedly — the grace period gate makes the sweep a
     /// no-op for any file that isn't yet eligible.
-    static func purgeAllOrphans(context: ModelContext) {
+    static func purgeAllOrphans(context: ModelContext, library: URL = StorageService.ceciliasNotesDirectoryURL) {
+        // A library that was set aside or copied still needs its files.
+        guard !StoreRecovery.hasKeptLibraries(in: library) else { return }
         purgeOrphanedImages(context: context)
         purgeOrphanedAudio(context: context)
         purgeOrphanedPDFs(context: context)

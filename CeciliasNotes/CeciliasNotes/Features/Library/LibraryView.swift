@@ -50,6 +50,8 @@ struct LibraryView: View {
     /// flush it as soon as the cover dismisses.
     @State private var pendingSharedPDFURL: SharedPDFURL?
     @State private var pendingSharedImageURL: SharedImageURL?
+    /// A large PDF takes a while, and must not be offered again meanwhile.
+    @State private var isAddingShared = false
 
     // Image-picker presentation is now driven by
     // `viewModel.pendingImageImport`. The editor signals intent
@@ -381,31 +383,12 @@ struct LibraryView: View {
                 onConfirm: { indices, destination in
                     let url = wrapper.url
                     sharedPDFURL = nil
-                    Task { @MainActor in
-                        if let nbId = await PDFReferenceImporter
-                            .importPagesFromLibrary(
-                                from: url,
-                                pageIndices: indices,
-                                destination: destination
-                            ) {
-                            ShareInboxWatcher.shared.consume(url)
-                            viewModel.refresh()
-                            if let notebook = viewModel.notebook(id: nbId) {
-                                // Wait one runloop tick before swapping
-                                // the cover so the picker sheet has fully
-                                // dismissed first. Presenting the editor
-                                // cover while a sheet is still dismissing
-                                // races UIKit's window-level gesture state
-                                // and freezes touch on the whole app.
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                                    editingNotebook = notebook
-                                }
-                            }
-                        } else {
-                            viewModel.error = .unusableFile(message: "That PDF couldn't be added. The file may be damaged.")
-                            // A full device can work later; a bad file can't.
-                            if !StorageSpace.shared.isLow { ShareInboxWatcher.shared.consume(url) }
-                        }
+                    viewModel.importProgressTotal = 1
+                    viewModel.importProgressCompleted = 0
+                    viewModel.isImporting = true
+                    addShared(url, problem: "That PDF couldn't be added. The file may be damaged.") {
+                        defer { viewModel.isImporting = false }
+                        return await PDFReferenceImporter.importPagesFromLibrary(from: url, pageIndices: indices, destination: destination)
                     }
                 },
                 onCancel: {
@@ -437,23 +420,8 @@ struct LibraryView: View {
                 onConfirm: { destination in
                     let url = wrapper.url
                     sharedImageURL = nil
-                    Task { @MainActor in
-                        if let nbId = await ShareImageImporter.importImage(
-                            from: url,
-                            destination: destination
-                        ) {
-                            ShareInboxWatcher.shared.consume(url)
-                            viewModel.refresh()
-                            if let notebook = viewModel.notebook(id: nbId) {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                                    editingNotebook = notebook
-                                }
-                            }
-                        } else {
-                            viewModel.error = .unusableFile(message: "That picture couldn't be added. The file may be damaged.")
-                            // A full device can work later; a bad file can't.
-                            if !StorageSpace.shared.isLow { ShareInboxWatcher.shared.consume(url) }
-                        }
+                    addShared(url, problem: "That picture couldn't be added. The file may be damaged.") {
+                        await ShareImageImporter.importImage(from: url, destination: destination)
                     }
                 },
                 onCancel: {
@@ -504,7 +472,7 @@ struct LibraryView: View {
         .onChange(of: viewModel.pendingOpenAfterImport) { _, nb in
             guard let nb else { return }
             viewModel.pendingOpenAfterImport = nil
-            editingNotebook = nb
+            openWhenFree(nb)
         }
         // PDF import "new notebook" destination posts this from
         // inside the editor cover. Flipping `editingNotebook` to
@@ -679,8 +647,38 @@ struct LibraryView: View {
 
     /// One shared item at a time; the others wait in the inbox.
     private var isHandlingSharedItem: Bool {
-        sharedPDFURL != nil || sharedImageURL != nil
+        isAddingShared || sharedPDFURL != nil || sharedImageURL != nil
             || pendingSharedPDFURL != nil || pendingSharedImageURL != nil
+    }
+
+    private func addShared(_ url: URL, problem: String, _ work: @escaping @MainActor () async -> UUID?) {
+        isAddingShared = true
+        Task { @MainActor in
+            let id = await work()
+            // A full device can work later; a bad file can't.
+            if id != nil || !StorageSpace.shared.isLow { ShareInboxWatcher.shared.consume(url) }
+            isAddingShared = false
+            guard let id else { return viewModel.error = .unusableFile(message: problem) }
+            viewModel.refresh()
+            if let notebook = viewModel.notebook(id: id) { openWhenFree(notebook) }
+        }
+    }
+
+    /// Opens what was just added, unless something else was opened
+    /// meanwhile: a cover over a sheet stops all touches.
+    private func openWhenFree(_ notebook: Notebook) {
+        Task { @MainActor in
+            for _ in 0..<5 {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard editingNotebook == nil else { return }
+                let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+                if window?.rootViewController?.presentedViewController == nil {
+                    editingNotebook = notebook
+                    return
+                }
+            }
+            offerNextSharedItem()
+        }
     }
 
     /// Offer the next waiting item once the last picker or editor has

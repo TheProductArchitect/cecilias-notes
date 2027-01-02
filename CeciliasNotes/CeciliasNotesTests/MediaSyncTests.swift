@@ -43,6 +43,16 @@ final class MediaSyncTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: row.fileURL), made, "the other device has the file")
     }
 
+    /// Nothing is added when a recording ends, only its length is filled in.
+    func test_recordingThatEndsAfterALook_isStillSent() async throws {
+        let row = try recording(length: 0)
+        await MediaSync.run(in: container)
+        XCTAssertNil(row.audioData)
+        row.durationSeconds = 1; try context.save()
+        await MediaSync.run(in: container)
+        XCTAssertNotNil(row.audioData)
+    }
+
     func test_recordingInProgressOrWithheld_waits() async throws {
         let going = try recording(length: 0), swapped = try recording()
         MediaSync.withheld.insert(swapped.id)

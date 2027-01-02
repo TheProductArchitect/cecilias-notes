@@ -18,12 +18,21 @@ final class CloudSyncStatusTests: XCTestCase {
     func test_status_followsICloud() {
         let events = CloudEvents(), cloud = CloudSyncManager(events: events, container: { .privateDatabase })
         cloud.refresh(); XCTAssertEqual(cloud.syncStatus, .checking)
-        func happens(_ trouble: CloudEvents.Trouble?, ended: Bool = true) { events.take(ended: ended ? Date() : nil, moves: true, trouble: trouble); cloud.refresh() }
+        func happens(_ trouble: CloudEvents.Trouble?, ended: Bool = true) { events.take(.upload, ended: ended ? Date() : nil, trouble: trouble); cloud.refresh() }
         happens(nil, ended: false); XCTAssertEqual(cloud.syncStatus, .syncing)
         happens(.message("refused")); XCTAssertEqual(cloud.syncStatus, .error("refused")); XCTAssertNil(cloud.lastSyncedAt, "a refusal is not a sync")
         happens(.offline); XCTAssertEqual(cloud.syncStatus, .waitingForNetwork)
         happens(nil); XCTAssertEqual(cloud.syncStatus, .upToDate); XCTAssertNotNil(cloud.lastSyncedAt)
         cloud.syncNow(); XCTAssertEqual(cloud.syncStatus, .upToDate)
+    }
+
+    func test_aDownload_doesNotHideAFailedUpload() {
+        let events = CloudEvents()
+        events.take(.upload, ended: Date(), trouble: .message("full"))
+        events.take(.download, ended: Date(), trouble: nil)
+        XCTAssertEqual(events.trouble, .message("full")); XCTAssertNil(events.finished)
+        events.take(.upload, ended: Date(), trouble: nil)
+        XCTAssertNil(events.trouble); XCTAssertNotNil(events.finished)
     }
 
     func test_switch_staysWhereItIsPut_andAsksToReopen() {

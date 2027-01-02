@@ -61,3 +61,16 @@ final class Subject {
         self.deletedAt = nil
     }
 }
+
+extension Subject {
+    /// Deleting a subject takes every notebook in it along. One that was
+    /// restored, or arrived from another device, after the subject went to
+    /// Trash is still wanted, so the subject comes back instead.
+    func comesBackForLiveNotebooks() -> Bool {
+        guard (notebooks ?? []).contains(where: { $0.deletedAt == nil && !$0.isDeleted }) else { return false }
+        isDeleted = false
+        deletedAt = nil
+        updatedAt = Date()
+        return true
+    }
+}

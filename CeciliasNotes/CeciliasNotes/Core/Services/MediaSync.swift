@@ -107,8 +107,9 @@ enum MediaSync {
         let fm = FileManager.default
 
         // Recordings. One still being made has no length yet.
-        let silent = Set(((try? context.fetch(FetchDescriptor<AudioContent>(predicate: #Predicate { $0.audioData == nil }))) ?? [])
-            .filter { $0.durationSeconds > 0 }.map(\.id))
+        let soundless = (try? context.fetch(FetchDescriptor<AudioContent>(predicate: #Predicate { $0.audioData == nil }))) ?? []
+        let silent = Set(soundless.filter { $0.durationSeconds > 0 }.map(\.id))
+        if silent.count < soundless.count { found.complete = false }
         for id in audioIDs(context) where !hasSound(id) {
             guard !silent.contains(id),
                   let bytes = try? context.fetch(FetchDescriptor<AudioContent>(predicate: #Predicate { $0.id == id })).first?.audioData

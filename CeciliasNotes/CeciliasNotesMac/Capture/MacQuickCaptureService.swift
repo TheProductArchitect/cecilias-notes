@@ -108,6 +108,7 @@ struct MacQuickCaptureView: View {
     @Environment(\.theme) private var theme
     @State private var title = ""
     @State private var bodyText = ""
+    @State private var failed = false
     @FocusState private var titleFocused: Bool
     let onSave: () -> Void
 
@@ -140,6 +141,11 @@ struct MacQuickCaptureView: View {
                 }
 
             HStack {
+                if failed {
+                    Text("Your notes can't be opened, so this can't be saved.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.danger)
+                }
                 Spacer()
                 Button("Save to Unfiled") { save() }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -152,7 +158,10 @@ struct MacQuickCaptureView: View {
     }
 
     private func save() {
-        guard MacQuickCaptureSave.save(title: title, body: bodyText) != nil else { return }
+        guard MacQuickCaptureSave.save(title: title, body: bodyText) != nil else {
+            failed = StorageService.launchProblem != nil
+            return
+        }
         onSave()
     }
 }

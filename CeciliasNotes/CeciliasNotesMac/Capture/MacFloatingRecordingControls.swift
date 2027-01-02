@@ -10,6 +10,7 @@ struct MacFloatingRecordingControls: View {
     @Environment(\.theme) private var theme
     var topInset: CGFloat = 68
     @State private var pulsing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("ceciliasnotes.dictation.autoSummary") private var summaryOn: Bool = true
 
     var body: some View {
@@ -79,7 +80,7 @@ struct MacFloatingRecordingControls: View {
                         .frame(width: 8, height: 8)
                         .scaleEffect(pulsing ? 1.15 : 0.9)
                         .animation(
-                            .easeInOut(duration: 0.7).repeatForever(autoreverses: true),
+                            reduceMotion ? nil : .easeInOut(duration: 0.7).repeatForever(autoreverses: true),
                             value: pulsing
                         )
                     if session.mode.isTranscribing {

@@ -124,7 +124,7 @@ struct FloatingRecordingControls: View {
             .opacity(0.95)
             .scaleEffect(pulsing ? 1.15 : 0.95)
             .animation(
-                .easeInOut(duration: 0.7).repeatForever(autoreverses: true),
+                reduceMotion ? nil : .easeInOut(duration: 0.7).repeatForever(autoreverses: true),
                 value: pulsing
             )
             .onAppear { pulsing = true }
@@ -132,6 +132,7 @@ struct FloatingRecordingControls: View {
     }
 
     @State private var pulsing: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // MARK: - Stop button
 
